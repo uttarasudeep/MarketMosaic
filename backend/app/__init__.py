@@ -1,0 +1,1 @@
+"""MarketMosaic backend application package."""
