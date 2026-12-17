@@ -6,6 +6,7 @@ from components.cards import (
     render_empty_state,
     render_info_card,
     render_kpi_row,
+    render_news_article_card,
 )
 from components.charts import (
     apply_editorial_plotly_layout,
@@ -39,6 +40,7 @@ __all__ = [
     "render_info_card",
     "render_integrity_notice",
     "render_kpi_row",
+    "render_news_article_card",
     "render_page_header",
     "render_section_header",
     "render_sidebar",

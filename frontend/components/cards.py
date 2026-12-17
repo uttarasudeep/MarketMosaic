@@ -7,7 +7,7 @@ from typing import Any
 
 import streamlit as st
 
-from api.client import CompanyRecord
+from api.client import CompanyRecord, NewsArticleRecord
 
 
 def render_kpi_row(metrics: list[dict[str, Any]]) -> None:
@@ -188,4 +188,58 @@ def render_companies_table(
         "</div>"
     )
     st.markdown(table_html, unsafe_allow_html=True)
+
+
+def _format_display_timestamp(raw_ts: str | None) -> str:
+    """Format an ISO-8601 timestamp concisely for editorial news cards."""
+    if not raw_ts or not raw_ts.strip():
+        return "Unavailable"
+    cleaned = raw_ts.strip()
+    return cleaned.replace("T", " ").replace("Z", " UTC")
+
+
+def render_news_article_card(article: NewsArticleRecord) -> None:
+    """Render an editorial financial news article card from persisted SQLite data."""
+    symbol = article.company_symbol or "NSE"
+    company_name = article.company_name or "Tracked Issuer"
+    publisher = article.publisher or "Publisher Unavailable"
+    published_label = _format_display_timestamp(article.published_at)
+    collected_label = _format_display_timestamp(article.collected_at)
+    snippet = (
+        article.content
+        if article.content and article.content.strip()
+        else "No article snippet provided by source."
+    )
+
+    safe_url = article.article_url.strip()
+    link_html = ""
+    if safe_url.lower().startswith(("http://", "https://")):
+        escaped_url = html.escape(safe_url, quote=True)
+        link_html = (
+            f'<a class="mm-news-source-link" href="{escaped_url}" '
+            f'target="_blank" rel="noopener noreferrer">Read Original Source ↗</a>'
+        )
+
+    st.markdown(
+        f"""
+        <article class="mm-news-card">
+            <div class="mm-news-meta-row">
+                <div class="mm-news-company-group">
+                    <span class="mm-ticker-pill">{html.escape(symbol)}</span>
+                    <span class="mm-news-company-name">{html.escape(company_name)}</span>
+                </div>
+                <span class="mm-news-publisher">{html.escape(publisher)}</span>
+            </div>
+            <h3 class="mm-news-headline">{html.escape(article.headline)}</h3>
+            <p class="mm-news-snippet">{html.escape(snippet)}</p>
+            <div class="mm-news-footer">
+                <span class="mm-news-timestamps">
+                    Published: {html.escape(published_label)} &nbsp;|&nbsp; Collected: {html.escape(collected_label)}
+                </span>
+                {link_html}
+            </div>
+        </article>
+        """,
+        unsafe_allow_html=True,
+    )
 

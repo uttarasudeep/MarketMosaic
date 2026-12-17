@@ -15,7 +15,13 @@ FRONTEND_DIR = Path(__file__).resolve().parents[1]
 if str(FRONTEND_DIR) not in sys.path:
     sys.path.insert(0, str(FRONTEND_DIR))
 
-from api.client import ApiResult, CompanyRecord, MarketMosaicApiClient  # noqa: E402
+from api.client import (  # noqa: E402
+    ApiResult,
+    CompanyRecord,
+    MarketMosaicApiClient,
+    NewsArticleRecord,
+    NewsListResponse,
+)
 from app import load_frontend_context  # noqa: E402
 from components.charts import (  # noqa: E402
     build_prepared_price_chart,
@@ -168,6 +174,14 @@ def test_streamlit_app_renders_online_companies_and_reports_state() -> None:
             "list_companies",
             return_value=ApiResult(ok=True, data=live_companies),
         ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_news",
+            return_value=ApiResult(
+                ok=True,
+                data=NewsListResponse(total=0, limit=10, offset=0, items=[]),
+            ),
+        ),
     ):
         at = AppTest.from_file(app_path, default_timeout=15)
         at.run()
@@ -214,6 +228,148 @@ def test_streamlit_app_handles_empty_company_list_gracefully() -> None:
         at.sidebar.button(key="nav_btn_stock_explorer").click().run()
         assert not at.exception
         assert "No Companies Available" in "\n".join(m.value for m in at.markdown)
+
+
+def test_news_explorer_renders_articles_filters_search_empty_and_error_states() -> None:
+    app_path = str(FRONTEND_DIR / "app.py")
+    live_companies = [CompanyRecord.from_dict(item) for item in REFERENCE_COMPANIES]
+    sample_articles = [
+        NewsArticleRecord(
+            id=1,
+            company_id=1,
+            company_name="HDFC Bank",
+            company_symbol="HDFCBANK",
+            headline="HDFC Bank expands digital retail banking",
+            publisher="Mint",
+            content="Retail banking growth continues.",
+            article_url="https://example.com/hdfc-digital",
+            published_at="2026-12-17T06:00:00Z",
+            collected_at="2026-12-17T10:00:00Z",
+        ),
+        NewsArticleRecord(
+            id=2,
+            company_id=3,
+            company_name="TCS",
+            company_symbol="TCS",
+            headline="TCS signs multi-year AI modernization deal",
+            publisher="Economic Times",
+            content="Enterprise cloud transformation.",
+            article_url="https://example.com/tcs-ai",
+            published_at="2026-12-17T07:00:00Z",
+            collected_at="2026-12-17T10:00:00Z",
+        ),
+    ]
+
+    def fake_list_news(
+        symbol: str | None = None,
+        q: str | None = None,
+        publisher: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> ApiResult[NewsListResponse]:
+        items = list(sample_articles)
+        if symbol:
+            items = [item for item in items if item.company_symbol == symbol]
+        if q:
+            items = [
+                item
+                for item in items
+                if q.lower() in item.headline.lower()
+                or (item.content and q.lower() in item.content.lower())
+            ]
+        return ApiResult(
+            ok=True,
+            data=NewsListResponse(total=len(items), limit=limit, offset=offset, items=items),
+        )
+
+    # 1. Successful rendering, company filter, and search filter
+    with (
+        patch.object(
+            MarketMosaicApiClient,
+            "check_health",
+            return_value=ApiResult(ok=True, data={"status": "ok", "version": "0.1.0"}),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_companies",
+            return_value=ApiResult(ok=True, data=live_companies),
+        ),
+        patch.object(MarketMosaicApiClient, "list_news", side_effect=fake_list_news),
+    ):
+        at = AppTest.from_file(app_path, default_timeout=15)
+        at.run()
+        at.sidebar.button(key="nav_btn_news_explorer").click().run()
+        assert not at.exception
+        news_md = "\n".join(m.value for m in at.markdown)
+        assert "HDFC Bank expands digital retail banking" in news_md
+        assert "TCS signs multi-year AI modernization deal" in news_md
+
+        # Filter by company HDFCBANK
+        at.selectbox(key="news_company_filter").select("HDFCBANK — HDFC Bank").run()
+        assert not at.exception
+        filtered_md = "\n".join(m.value for m in at.markdown)
+        assert "HDFC Bank expands digital retail banking" in filtered_md
+        assert "TCS signs multi-year AI modernization deal" not in filtered_md
+
+        # Search query with no match -> empty filter state
+        at.text_input(key="news_keyword_search").set_value("nonexistent-topic").run()
+        assert not at.exception
+        assert "No Stored Articles Match Your Filters" in "\n".join(m.value for m in at.markdown)
+
+    # 2. Empty persisted news repository
+    with (
+        patch.object(
+            MarketMosaicApiClient,
+            "check_health",
+            return_value=ApiResult(ok=True, data={"status": "ok", "version": "0.1.0"}),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_companies",
+            return_value=ApiResult(ok=True, data=live_companies),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_news",
+            return_value=ApiResult(
+                ok=True,
+                data=NewsListResponse(total=0, limit=10, offset=0, items=[]),
+            ),
+        ),
+    ):
+        at_empty = AppTest.from_file(app_path, default_timeout=15)
+        at_empty.run()
+        at_empty.sidebar.button(key="nav_btn_news_explorer").click().run()
+        assert not at_empty.exception
+        assert "No Financial News Articles Stored Yet" in "\n".join(
+            m.value for m in at_empty.markdown
+        )
+
+    # 3. API failure state on GET /api/news
+    with (
+        patch.object(
+            MarketMosaicApiClient,
+            "check_health",
+            return_value=ApiResult(ok=True, data={"status": "ok", "version": "0.1.0"}),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_companies",
+            return_value=ApiResult(ok=True, data=live_companies),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_news",
+            return_value=ApiResult(ok=False, status_code=500, error="Backend DB failure"),
+        ),
+    ):
+        at_err = AppTest.from_file(app_path, default_timeout=15)
+        at_err.run()
+        at_err.sidebar.button(key="nav_btn_news_explorer").click().run()
+        assert not at_err.exception
+        err_md = "\n".join(m.value for m in at_err.markdown)
+        assert "Unable to Retrieve Persisted News" in err_md
+        assert "Backend DB failure" in err_md
 
 
 def test_sidebar_css_enforces_burgundy_button_contrast_tokens() -> None:

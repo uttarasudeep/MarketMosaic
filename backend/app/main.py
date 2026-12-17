@@ -9,6 +9,7 @@ from app.config import settings
 from app.database import init_db
 from app.routes.companies import router as companies_router
 from app.routes.market_data import router as market_data_router
+from app.routes.news import router as news_router
 
 OPENAPI_TAGS = [
     {
@@ -26,6 +27,10 @@ OPENAPI_TAGS = [
     {
         "name": "Market Data",
         "description": "Upload and import OHLCV market data CSV files into SQLite.",
+    },
+    {
+        "name": "News",
+        "description": "Trigger controlled GNews ingestion and retrieve persisted financial news.",
     },
 ]
 
@@ -53,6 +58,7 @@ app = FastAPI(
 
 app.include_router(companies_router)
 app.include_router(market_data_router)
+app.include_router(news_router)
 
 
 @app.get(
