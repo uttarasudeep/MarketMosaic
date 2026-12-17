@@ -198,3 +198,88 @@ def test_import_market_data_csv_http_error_extracts_detail() -> None:
     assert result.status_code == 400
     assert "Only .csv files are supported" in (result.error or "")
 
+
+def test_list_news_parses_paginated_payload_and_query_params() -> None:
+    session = MagicMock(spec=requests.Session)
+    session.request.return_value = _mock_response(
+        200,
+        {
+            "total": 1,
+            "limit": 10,
+            "offset": 0,
+            "items": [
+                {
+                    "id": 7,
+                    "company_id": 1,
+                    "company_name": "HDFC Bank",
+                    "company_symbol": "HDFCBANK",
+                    "headline": "HDFC Bank reports steady deposit growth",
+                    "publisher": "Mint",
+                    "content": "Quarterly deposit update.",
+                    "article_url": "https://example.com/hdfc-deposit",
+                    "published_at": "2026-12-17T06:00:00Z",
+                    "collected_at": "2026-12-17T10:00:00Z",
+                }
+            ],
+        },
+    )
+    client = MarketMosaicApiClient(session=session)
+
+    result = client.list_news(symbol="hdfcbank", q="deposit", limit=10, offset=0)
+
+    assert result.ok is True
+    assert result.data is not None
+    assert result.data.total == 1
+    assert len(result.data.items) == 1
+    assert result.data.items[0].company_symbol == "HDFCBANK"
+    assert result.data.items[0].publisher == "Mint"
+    _, kwargs = session.request.call_args
+    assert kwargs["params"] == {
+        "limit": 10,
+        "offset": 0,
+        "symbol": "HDFCBANK",
+        "q": "deposit",
+    }
+
+
+def test_list_news_handles_api_error() -> None:
+    session = MagicMock(spec=requests.Session)
+    session.request.return_value = _mock_response(
+        500, {"detail": "Failed to retrieve news articles from the database."}
+    )
+    client = MarketMosaicApiClient(session=session)
+
+    result = client.list_news()
+
+    assert result.ok is False
+    assert result.status_code == 500
+    assert "Failed to retrieve news articles" in (result.error or "")
+
+
+def test_ingest_news_parses_summary_payload() -> None:
+    session = MagicMock(spec=requests.Session)
+    session.request.return_value = _mock_response(
+        200,
+        {
+            "total_fetched": 4,
+            "total_valid": 4,
+            "total_rejected": 0,
+            "total_inserted": 3,
+            "total_duplicates_skipped": 1,
+            "total_failed": 0,
+            "companies_queried": 1,
+            "companies_succeeded": 1,
+            "companies_failed": 0,
+            "collected_at": "2026-12-17T10:00:00Z",
+            "company_results": [],
+        },
+    )
+    client = MarketMosaicApiClient(session=session)
+
+    result = client.ingest_news(symbol="TCS", max_articles_per_company=5)
+
+    assert result.ok is True
+    assert result.data is not None
+    assert result.data.total_inserted == 3
+    assert result.data.total_duplicates_skipped == 1
+

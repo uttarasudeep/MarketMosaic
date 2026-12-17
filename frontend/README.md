@@ -98,7 +98,8 @@ From `MarketMosaic/frontend`:
 
 - Deep Burgundy (`#512C35`) & Warm Sand (`#F2EEE7`) editorial UI with `Cormorant Garamond`, `Manrope`, and `IBM Plex Mono`.
 - Six-page navigation shell (`Dashboard`, `Stock Explorer`, `News Explorer`, `Sentiment Analysis`, `Misinformation Risk`, `Reports`).
-- Live integration with `GET /health` and `GET /api/companies` (plus offline 8-company reference fallback when the backend is unavailable).
+- Live integration with `GET /health`, `GET /api/companies`, `GET /api/news`, and on-demand `POST /api/news/ingest` (plus offline 8-company reference fallback when the backend is unavailable).
+- Editorial `News Explorer` displaying persisted articles with company filter, headline/snippet search, publisher filter, pagination, clickable source links, and explicit 12-hour delay disclosure.
 - Dynamic company selector and issuer dossier on `Stock Explorer`.
 - Live OHLCV CSV ingestion form wired to `POST /api/market-data/import`.
 - Live OpenPyXL `.xlsx` export of the verified tracked company registry on `Reports`.
@@ -106,7 +107,6 @@ From `MarketMosaic/frontend`:
 ### Pending Backend Integration (Explicit Empty States Only)
 
 - Historical OHLCV retrieval (`GET` stock time-series for price/volume charts and OHLCV metrics).
-- Financial news aggregation (`GET` route backed by `news_articles`).
-- FinBERT NLP sentiment scoring (`sentiment_results`).
+- FinBERT NLP sentiment persistence & API endpoints (`sentiment_results`).
 - Explainable misinformation-risk assessment (`risk_assessments`).
 - Analytical Excel report suites (`Financial Analytics`, `News Sentiment`, `Misinformation Risk` remain disabled until backend datasets exist).

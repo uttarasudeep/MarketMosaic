@@ -39,6 +39,109 @@ class CompanyRecord:
 
 
 @dataclass(frozen=True)
+class NewsArticleRecord:
+    """Typed frontend representation of a backend NewsArticleResponse object."""
+
+    id: int
+    headline: str
+    article_url: str
+    company_id: int | None = None
+    company_name: str | None = None
+    company_symbol: str | None = None
+    publisher: str | None = None
+    content: str | None = None
+    published_at: str | None = None
+    collected_at: str | None = None
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> NewsArticleRecord:
+        """Construct a NewsArticleRecord from a validated backend JSON dictionary."""
+        return cls(
+            id=int(payload["id"]),
+            company_id=int(payload["company_id"]) if payload.get("company_id") is not None else None,
+            company_name=(
+                str(payload["company_name"]) if payload.get("company_name") is not None else None
+            ),
+            company_symbol=(
+                str(payload["company_symbol"]) if payload.get("company_symbol") is not None else None
+            ),
+            headline=str(payload["headline"]),
+            publisher=str(payload["publisher"]) if payload.get("publisher") is not None else None,
+            content=str(payload["content"]) if payload.get("content") is not None else None,
+            article_url=str(payload["article_url"]),
+            published_at=(
+                str(payload["published_at"]) if payload.get("published_at") is not None else None
+            ),
+            collected_at=(
+                str(payload["collected_at"]) if payload.get("collected_at") is not None else None
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class NewsListResponse:
+    """Paginated news response returned by GET /api/news."""
+
+    total: int
+    limit: int
+    offset: int
+    items: list[NewsArticleRecord]
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> NewsListResponse:
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, list):
+            raise ValueError("Expected 'items' list in news response.")
+        items = [
+            NewsArticleRecord.from_dict(item)
+            for item in raw_items
+            if isinstance(item, dict)
+        ]
+        return cls(
+            total=int(payload["total"]),
+            limit=int(payload["limit"]),
+            offset=int(payload["offset"]),
+            items=items,
+        )
+
+
+@dataclass(frozen=True)
+class NewsIngestResponse:
+    """Summary returned by POST /api/news/ingest."""
+
+    total_fetched: int
+    total_valid: int
+    total_rejected: int
+    total_inserted: int
+    total_duplicates_skipped: int
+    total_failed: int
+    companies_queried: int
+    companies_succeeded: int
+    companies_failed: int
+    collected_at: str
+    company_results: list[dict[str, Any]]
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> NewsIngestResponse:
+        raw_results = payload.get("company_results")
+        if not isinstance(raw_results, list):
+            raw_results = []
+        return cls(
+            total_fetched=int(payload["total_fetched"]),
+            total_valid=int(payload["total_valid"]),
+            total_rejected=int(payload["total_rejected"]),
+            total_inserted=int(payload["total_inserted"]),
+            total_duplicates_skipped=int(payload["total_duplicates_skipped"]),
+            total_failed=int(payload["total_failed"]),
+            companies_queried=int(payload["companies_queried"]),
+            companies_succeeded=int(payload["companies_succeeded"]),
+            companies_failed=int(payload["companies_failed"]),
+            collected_at=str(payload["collected_at"]),
+            company_results=[item for item in raw_results if isinstance(item, dict)],
+        )
+
+
+@dataclass(frozen=True)
 class ApiResult(Generic[T]):
     """Predictable response wrapper so callers handle offline/error states cleanly."""
 
@@ -81,20 +184,22 @@ class MarketMosaicApiClient:
         self,
         method: str,
         path: str,
+        timeout: float | None = None,
         **kwargs: Any,
     ) -> ApiResult[Any]:
         """Execute an HTTP request and normalize connection, HTTP, and JSON errors."""
+        effective_timeout = self.timeout if timeout is None else timeout
         try:
             response = self._session.request(
                 method=method,
                 url=self._url(path),
-                timeout=self.timeout,
+                timeout=effective_timeout,
                 **kwargs,
             )
         except requests.Timeout:
             return ApiResult(
                 ok=False,
-                error=f"Request to {self.base_url} timed out after {self.timeout:.1f}s.",
+                error=f"Request to {self.base_url} timed out after {effective_timeout:.1f}s.",
                 is_connection_error=True,
             )
         except requests.ConnectionError:
@@ -295,4 +400,87 @@ class MarketMosaicApiClient:
                 error="Unexpected response format from /api/market-data/import.",
             )
         return ApiResult(ok=True, data=result.data, status_code=result.status_code)
+
+    def list_news(
+        self,
+        symbol: str | None = None,
+        q: str | None = None,
+        publisher: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> ApiResult[NewsListResponse]:
+        """Call GET /api/news with optional company, search, publisher, and paging filters."""
+        params: dict[str, str | int] = {"limit": limit, "offset": offset}
+        if symbol and symbol.strip():
+            params["symbol"] = symbol.strip().upper()
+        if q and q.strip():
+            params["q"] = q.strip()
+        if publisher and publisher.strip():
+            params["publisher"] = publisher.strip()
+
+        result = self._request_json("GET", "/api/news", params=params)
+        if not result.ok:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=result.error,
+                is_connection_error=result.is_connection_error,
+            )
+        if not isinstance(result.data, dict):
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error="Expected a JSON object from /api/news.",
+            )
+        try:
+            parsed = NewsListResponse.from_dict(result.data)
+        except (KeyError, TypeError, ValueError) as exc:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=f"Malformed news response payload: {exc}",
+            )
+        return ApiResult(ok=True, data=parsed, status_code=result.status_code)
+
+    def ingest_news(
+        self,
+        symbol: str | None = None,
+        max_articles_per_company: int = 10,
+        timeout: float = 30.0,
+    ) -> ApiResult[NewsIngestResponse]:
+        """Call POST /api/news/ingest to trigger controlled backend news ingestion."""
+        payload: dict[str, Any] = {
+            "max_articles_per_company": max_articles_per_company,
+        }
+        if symbol and symbol.strip():
+            payload["symbol"] = symbol.strip().upper()
+
+        result = self._request_json(
+            "POST",
+            "/api/news/ingest",
+            json=payload,
+            timeout=timeout,
+        )
+        if not result.ok:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=result.error,
+                is_connection_error=result.is_connection_error,
+            )
+        if not isinstance(result.data, dict):
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error="Unexpected response format from /api/news/ingest.",
+            )
+        try:
+            parsed = NewsIngestResponse.from_dict(result.data)
+        except (KeyError, TypeError, ValueError) as exc:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=f"Malformed news ingestion response: {exc}",
+            )
+        return ApiResult(ok=True, data=parsed, status_code=result.status_code)
 

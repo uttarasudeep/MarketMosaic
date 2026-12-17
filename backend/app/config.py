@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # Resolve repository and backend root directories.
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -27,6 +27,14 @@ def _resolve_database_path(raw_path: str | None) -> Path:
     return (ROOT_DIR / configured).resolve()
 
 
+def _clean_optional_secret(value: str | None) -> str | None:
+    """Trim optional secret strings and convert blank values to None."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
 class Settings(BaseModel):
     """Typed configuration container for the MarketMosaic backend."""
 
@@ -37,6 +45,11 @@ class Settings(BaseModel):
     host: str = os.getenv("HOST", "127.0.0.1")
     port: int = int(os.getenv("PORT", "8000"))
     database_path: Path = _resolve_database_path(os.getenv("DATABASE_PATH"))
+    gnews_api_key: str | None = Field(
+        default_factory=lambda: _clean_optional_secret(os.getenv("GNEWS_API_KEY")),
+        repr=False,
+        exclude=True,
+    )
 
 
 settings = Settings()
