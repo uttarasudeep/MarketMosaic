@@ -239,3 +239,39 @@ class NewsIngestionTests(unittest.TestCase):
             sector="Construction",
         )
         self.assertEqual(build_company_search_query(custom), '"Larsen & Toubro" OR LT')
+
+    def test_articles_persist_per_company_and_deduplicate_across_companies(self) -> None:
+        calls = 0
+
+        def handler(_: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            return httpx.Response(
+                200,
+                json={
+                    "totalArticles": 1,
+                    "articles": [
+                        {
+                            "title": f"Shared headline {calls}",
+                            "url": "https://example.com/shared-article",
+                            "publishedAt": "2026-12-17T06:00:00Z",
+                        }
+                    ],
+                },
+            )
+
+        with httpx.Client(transport=httpx.MockTransport(handler)) as mock_http:
+            provider = GNewsProviderClient(api_key=TEST_DUMMY_KEY, http_client=mock_http)
+            summary = ingest_company_news(
+                db_path=self.db_path,
+                provider_client=provider,
+                max_requests_per_run=2,
+                sleep_fn=lambda _: None,
+            )
+
+        self.assertEqual(summary.companies_succeeded, 2)
+        self.assertEqual(summary.total_fetched, 2)
+        self.assertEqual(summary.total_inserted, 1)
+        self.assertEqual(summary.total_duplicates_skipped, 1)
+        stored = query_news_articles(db_path=self.db_path, limit=20)
+        self.assertEqual(stored.total, 1)

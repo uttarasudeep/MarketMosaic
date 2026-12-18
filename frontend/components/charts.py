@@ -210,6 +210,119 @@ def build_prepared_sentiment_trend_chart(company_label: str) -> go.Figure:
     )
 
 
+def build_sentiment_distribution_chart(
+    company_label: str,
+    counts: dict[str, int],
+) -> go.Figure:
+    """Build a bar chart of latest-per-article FinBERT class counts."""
+    pos_count = int(counts.get("positive", 0))
+    neu_count = int(counts.get("neutral", 0))
+    neg_count = int(counts.get("negative", 0))
+    total = pos_count + neu_count + neg_count
+
+    fig = go.Figure()
+    if total == 0:
+        fig.add_trace(
+            go.Bar(
+                x=["Positive", "Neutral", "Negative"],
+                y=[0, 0, 0],
+                marker_color=[
+                    COLORS["muted_green"],
+                    COLORS["antique_gold"],
+                    COLORS["muted_red"],
+                ],
+                hoverinfo="skip",
+            )
+        )
+        apply_editorial_plotly_layout(
+            fig,
+            title=f"Sentiment Distribution — {company_label}",
+            xaxis_title="FinBERT Classification",
+            yaxis_title="Distinct Articles",
+            height=310,
+        )
+        fig.update_yaxes(range=[0, 10])
+        return _add_pending_annotation(
+            fig,
+            "No sentiment analyses recorded yet for this selection.<br>"
+            "Select an article and click 'Analyse with FinBERT'.",
+        )
+
+    fig.add_trace(
+        go.Bar(
+            x=["Positive", "Neutral", "Negative"],
+            y=[pos_count, neu_count, neg_count],
+            marker_color=[
+                COLORS["muted_green"],
+                COLORS["antique_gold"],
+                COLORS["muted_red"],
+            ],
+            text=[pos_count, neu_count, neg_count],
+            textposition="auto",
+        )
+    )
+    apply_editorial_plotly_layout(
+        fig,
+        title=f"Sentiment Distribution (Latest per Article) — {company_label}",
+        xaxis_title="FinBERT Classification",
+        yaxis_title="Distinct Articles",
+        height=310,
+    )
+    fig.update_yaxes(rangemode="tozero", dtick=1 if total <= 10 else None)
+    return fig
+
+
+def build_sentiment_trend_chart(
+    company_label: str,
+    dates: list[str],
+    mean_polarities: list[float],
+) -> go.Figure:
+    """Build an analysis-date mean polarity trend chart (positive - negative)."""
+    fig = go.Figure()
+    if not dates:
+        fig.add_trace(
+            go.Scatter(
+                x=[],
+                y=[],
+                mode="lines+markers",
+                name="Mean Polarity",
+                line={"color": COLORS["deep_burgundy"], "width": 2},
+            )
+        )
+        apply_editorial_plotly_layout(
+            fig,
+            title=f"Analysis-Date Sentiment Trend — {company_label}",
+            xaxis_title="Analysis Date",
+            yaxis_title="Mean Polarity (Pos - Neg)",
+            height=310,
+        )
+        return _add_pending_annotation(
+            fig,
+            "No dated sentiment analyses available yet.<br>"
+            "Analysis-date trend will appear once articles are scored.",
+        )
+
+    fig.add_trace(
+        go.Scatter(
+            x=dates,
+            y=mean_polarities,
+            mode="lines+markers",
+            name="Mean Polarity",
+            line={"color": COLORS["deep_burgundy"], "width": 2},
+            marker={"color": COLORS["antique_gold"], "size": 7},
+        )
+    )
+    apply_editorial_plotly_layout(
+        fig,
+        title=f"Analysis-Date Sentiment Trend — {company_label}",
+        xaxis_title="Analysis Date",
+        yaxis_title="Mean Polarity (Pos - Neg)",
+        height=310,
+    )
+    fig.update_yaxes(range=[-1.05, 1.05], zeroline=True, zerolinecolor=COLORS["stone"])
+    return fig
+
+
 def build_prepared_risk_factors_chart(company_label: str) -> go.Figure:
     """Return an empty themed Plotly canvas for explainable risk-factor signals."""
     fig = go.Figure()
