@@ -10,6 +10,7 @@ from app.database import init_db
 from app.routes.companies import router as companies_router
 from app.routes.market_data import router as market_data_router
 from app.routes.news import router as news_router
+from app.routes.sentiment import router as sentiment_router
 
 OPENAPI_TAGS = [
     {
@@ -31,6 +32,10 @@ OPENAPI_TAGS = [
     {
         "name": "News",
         "description": "Trigger controlled GNews ingestion and retrieve persisted financial news.",
+    },
+    {
+        "name": "Sentiment",
+        "description": "Run FinBERT sentiment analysis on persisted articles and query historical results.",
     },
 ]
 
@@ -59,6 +64,7 @@ app = FastAPI(
 app.include_router(companies_router)
 app.include_router(market_data_router)
 app.include_router(news_router)
+app.include_router(sentiment_router)
 
 
 @app.get(

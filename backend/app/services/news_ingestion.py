@@ -35,10 +35,7 @@ from app.services.news_persistence import (
     load_tracked_companies,
     persist_news_articles,
 )
-from app.services.news_preprocessing import (
-    ValidatedNewsArticle,
-    preprocess_articles,
-)
+from app.services.news_preprocessing import preprocess_articles
 
 DEFAULT_REQUEST_INTERVAL_SECONDS: float = 1.05
 DEFAULT_MAX_REQUESTS_PER_RUN: int = 8
@@ -154,11 +151,13 @@ def ingest_company_news(
     collected_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     company_statuses: list[CompanyIngestionStatus] = []
-    all_valid_articles: list[ValidatedNewsArticle] = []
 
     total_fetched = 0
     total_valid = 0
     total_rejected = 0
+    total_inserted = 0
+    total_duplicates_skipped = 0
+    total_failed = 0
     companies_queried = 0
     companies_succeeded = 0
     companies_failed = 0
@@ -267,10 +266,21 @@ def ingest_company_news(
             company_symbol=company.symbol,
         )
 
+        # Persist each company's valid articles immediately so earlier successes
+        # remain committed even if a later company fails or the client disconnects.
+        if preprocessed.valid_articles:
+            company_persistence = persist_news_articles(
+                preprocessed.valid_articles,
+                db_path=db_path,
+                collected_at=collected_at,
+            )
+            total_inserted += company_persistence.inserted_count
+            total_duplicates_skipped += company_persistence.duplicates_skipped_count
+            total_failed += company_persistence.failed_count
+
         total_fetched += len(response.articles)
         total_valid += preprocessed.valid_count
         total_rejected += preprocessed.rejected_count
-        all_valid_articles.extend(preprocessed.valid_articles)
         companies_succeeded += 1
 
         company_statuses.append(
@@ -286,19 +296,13 @@ def ingest_company_news(
             )
         )
 
-    persistence_result = persist_news_articles(
-        all_valid_articles,
-        db_path=db_path,
-        collected_at=collected_at,
-    )
-
     return NewsIngestionSummary(
         total_fetched=total_fetched,
         total_valid=total_valid,
         total_rejected=total_rejected,
-        total_inserted=persistence_result.inserted_count,
-        total_duplicates_skipped=persistence_result.duplicates_skipped_count,
-        total_failed=persistence_result.failed_count,
+        total_inserted=total_inserted,
+        total_duplicates_skipped=total_duplicates_skipped,
+        total_failed=total_failed,
         companies_queried=companies_queried,
         companies_succeeded=companies_succeeded,
         companies_failed=companies_failed,

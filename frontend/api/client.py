@@ -11,6 +11,10 @@ from config import API_BASE_URL, API_TIMEOUT_SECONDS
 
 T = TypeVar("T")
 
+# Sized for 8 sequential GNews calls (8 * 10.0s request timeout + 7 * 1.05s pacing = 87.35s)
+DEFAULT_NEWS_INGEST_TIMEOUT_SECONDS: float = 95.0
+DEFAULT_SINGLE_COMPANY_INGEST_TIMEOUT_SECONDS: float = 25.0
+
 
 @dataclass(frozen=True)
 class CompanyRecord:
@@ -138,6 +142,132 @@ class NewsIngestResponse:
             companies_failed=int(payload["companies_failed"]),
             collected_at=str(payload["collected_at"]),
             company_results=[item for item in raw_results if isinstance(item, dict)],
+        )
+
+
+@dataclass(frozen=True)
+class SentimentResultRecord:
+    """Typed frontend representation of a backend SentimentResultResponse object."""
+
+    id: int
+    article_id: int
+    positive_score: float
+    negative_score: float
+    neutral_score: float
+    predicted_sentiment: str
+    model_name: str
+    analysed_at: str
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> SentimentResultRecord:
+        """Construct a SentimentResultRecord from a validated backend JSON dictionary."""
+        return cls(
+            id=int(payload["id"]),
+            article_id=int(payload["article_id"]),
+            positive_score=float(payload["positive_score"]),
+            negative_score=float(payload["negative_score"]),
+            neutral_score=float(payload["neutral_score"]),
+            predicted_sentiment=str(payload["predicted_sentiment"]),
+            model_name=str(payload["model_name"]),
+            analysed_at=str(payload["analysed_at"]),
+        )
+
+
+@dataclass(frozen=True)
+class SentimentRecord:
+    """Typed frontend representation of a backend SentimentRecordResponse object."""
+
+    id: int
+    article_id: int
+    positive_score: float
+    negative_score: float
+    neutral_score: float
+    predicted_sentiment: str
+    model_name: str
+    analysed_at: str
+    headline: str
+    company_id: int | None = None
+    company_symbol: str | None = None
+    company_name: str | None = None
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> SentimentRecord:
+        """Construct a SentimentRecord from a validated backend JSON dictionary."""
+        return cls(
+            id=int(payload["id"]),
+            article_id=int(payload["article_id"]),
+            positive_score=float(payload["positive_score"]),
+            negative_score=float(payload["negative_score"]),
+            neutral_score=float(payload["neutral_score"]),
+            predicted_sentiment=str(payload["predicted_sentiment"]),
+            model_name=str(payload["model_name"]),
+            analysed_at=str(payload["analysed_at"]),
+            headline=str(payload["headline"]),
+            company_id=(
+                int(payload["company_id"]) if payload.get("company_id") is not None else None
+            ),
+            company_symbol=(
+                str(payload["company_symbol"])
+                if payload.get("company_symbol") is not None
+                else None
+            ),
+            company_name=(
+                str(payload["company_name"])
+                if payload.get("company_name") is not None
+                else None
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class SentimentHistoryResponse:
+    """Typed frontend representation of GET /api/sentiment/article/{article_id}/history."""
+
+    article_id: int
+    total: int
+    items: list[SentimentResultRecord]
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> SentimentHistoryResponse:
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, list):
+            raise ValueError("Expected 'items' list in sentiment history response.")
+        items: list[SentimentResultRecord] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                raise ValueError("Expected object elements in sentiment history 'items'.")
+            items.append(SentimentResultRecord.from_dict(item))
+        return cls(
+            article_id=int(payload["article_id"]),
+            total=int(payload["total"]),
+            items=items,
+        )
+
+
+@dataclass(frozen=True)
+class SentimentListResponse:
+    """Paginated sentiment response returned by GET /api/sentiment."""
+
+    total: int
+    limit: int
+    offset: int
+    items: list[SentimentRecord]
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> SentimentListResponse:
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, list):
+            raise ValueError("Expected 'items' list in sentiment list response.")
+        items: list[SentimentRecord] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                raise ValueError("Expected object elements in sentiment list 'items'.")
+            items.append(SentimentRecord.from_dict(item))
+        return cls(
+            total=int(payload["total"]),
+            limit=int(payload["limit"]),
+            offset=int(payload["offset"]),
+            items=items,
         )
 
 
@@ -446,7 +576,7 @@ class MarketMosaicApiClient:
         self,
         symbol: str | None = None,
         max_articles_per_company: int = 10,
-        timeout: float = 30.0,
+        timeout: float = DEFAULT_NEWS_INGEST_TIMEOUT_SECONDS,
     ) -> ApiResult[NewsIngestResponse]:
         """Call POST /api/news/ingest to trigger controlled backend news ingestion."""
         payload: dict[str, Any] = {
@@ -481,6 +611,97 @@ class MarketMosaicApiClient:
                 ok=False,
                 status_code=result.status_code,
                 error=f"Malformed news ingestion response: {exc}",
+            )
+        return ApiResult(ok=True, data=parsed, status_code=result.status_code)
+
+    def analyse_article(self, article_id: int) -> ApiResult[SentimentResultRecord]:
+        """Call POST /api/sentiment/analyse/{article_id} to run and persist FinBERT sentiment."""
+        result = self._request_json("POST", f"/api/sentiment/analyse/{article_id}")
+        if not result.ok:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=result.error,
+                is_connection_error=result.is_connection_error,
+            )
+        if not isinstance(result.data, dict):
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error="Expected a JSON object from /api/sentiment/analyse/{article_id}.",
+            )
+        try:
+            parsed = SentimentResultRecord.from_dict(result.data)
+        except (KeyError, TypeError, ValueError) as exc:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=f"Malformed sentiment analysis payload: {exc}",
+            )
+        return ApiResult(ok=True, data=parsed, status_code=result.status_code)
+
+    def get_sentiment_history(
+        self, article_id: int
+    ) -> ApiResult[SentimentHistoryResponse]:
+        """Call GET /api/sentiment/article/{article_id}/history."""
+        result = self._request_json(
+            "GET", f"/api/sentiment/article/{article_id}/history"
+        )
+        if not result.ok:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=result.error,
+                is_connection_error=result.is_connection_error,
+            )
+        if not isinstance(result.data, dict):
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error="Expected a JSON object from /api/sentiment/article/{article_id}/history.",
+            )
+        try:
+            parsed = SentimentHistoryResponse.from_dict(result.data)
+        except (KeyError, TypeError, ValueError) as exc:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=f"Malformed sentiment history payload: {exc}",
+            )
+        return ApiResult(ok=True, data=parsed, status_code=result.status_code)
+
+    def list_sentiment_results(
+        self,
+        symbol: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ApiResult[SentimentListResponse]:
+        """Call GET /api/sentiment with optional symbol filter and pagination."""
+        params: dict[str, str | int] = {"limit": limit, "offset": offset}
+        if symbol and symbol.strip():
+            params["symbol"] = symbol.strip().upper()
+
+        result = self._request_json("GET", "/api/sentiment", params=params)
+        if not result.ok:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=result.error,
+                is_connection_error=result.is_connection_error,
+            )
+        if not isinstance(result.data, dict):
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error="Expected a JSON object from /api/sentiment.",
+            )
+        try:
+            parsed = SentimentListResponse.from_dict(result.data)
+        except (KeyError, TypeError, ValueError) as exc:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=f"Malformed sentiment list payload: {exc}",
             )
         return ApiResult(ok=True, data=parsed, status_code=result.status_code)
 

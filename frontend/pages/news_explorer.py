@@ -7,7 +7,11 @@ from typing import TYPE_CHECKING
 
 import streamlit as st
 
-from api.client import NewsArticleRecord
+from api.client import (
+    DEFAULT_NEWS_INGEST_TIMEOUT_SECONDS,
+    DEFAULT_SINGLE_COMPANY_INGEST_TIMEOUT_SECONDS,
+    NewsArticleRecord,
+)
 from components.cards import (
     render_empty_state,
     render_kpi_row,
@@ -163,16 +167,36 @@ def render_news_explorer(ctx: FrontendContext) -> None:
             else "Ingest All 8 Tracked Companies"
         )
         if st.button(ingest_scope_label, key="news_trigger_ingest_btn"):
+            ingest_timeout = (
+                DEFAULT_SINGLE_COMPANY_INGEST_TIMEOUT_SECONDS
+                if selected_symbol
+                else DEFAULT_NEWS_INGEST_TIMEOUT_SECONDS
+            )
             with st.spinner("Querying GNews sequentially and deduplicating into SQLite..."):
-                ingest_res = ctx.client.ingest_news(symbol=selected_symbol)
+                ingest_res = ctx.client.ingest_news(
+                    symbol=selected_symbol,
+                    timeout=ingest_timeout,
+                )
             if ingest_res.ok and ingest_res.data is not None:
                 stats = ingest_res.data
                 st.success(
-                    f"Ingestion complete: {stats.total_fetched} fetched, "
+                    f"Ingestion complete ({stats.companies_succeeded}/{stats.companies_queried} "
+                    f"companies succeeded): {stats.total_fetched} fetched, "
                     f"{stats.total_valid} valid, {stats.total_rejected} rejected, "
                     f"{stats.total_inserted} inserted, "
                     f"{stats.total_duplicates_skipped} duplicates skipped."
                 )
+                if stats.companies_failed > 0:
+                    failed_details = [
+                        f"{item.get('symbol', 'UNKNOWN')} ({item.get('status', 'failed')}: "
+                        f"{item.get('error') or 'unknown error'})"
+                        for item in stats.company_results
+                        if item.get("status") != "ok"
+                    ]
+                    st.warning(
+                        f"Partial ingestion: {stats.companies_failed} company request(s) failed"
+                        + (f" — {'; '.join(failed_details)}" if failed_details else ".")
+                    )
             else:
                 st.error(ingest_res.error or "News ingestion request failed.")
 
