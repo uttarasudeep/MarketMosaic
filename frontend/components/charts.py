@@ -354,3 +354,190 @@ def build_prepared_risk_factors_chart(company_label: str) -> go.Figure:
         "Only evidence-backed signal weights will render here.",
     )
 
+
+def build_risk_distribution_chart(
+    scope_label: str,
+    counts: dict[str, int],
+) -> go.Figure:
+    """Build a Burgundy/Sand bar chart of risk classifications across assessments."""
+    ordered_levels = ["Low", "Moderate", "High", "Critical", "Insufficient Data"]
+    values = [int(counts.get(level, 0)) for level in ordered_levels]
+    total = sum(values)
+    palette = [
+        COLORS["muted_green"],
+        COLORS["antique_gold"],
+        COLORS["dusty_wine"],
+        COLORS["muted_red"],
+        COLORS["muted_taupe"],
+    ]
+
+    fig = go.Figure()
+    if total == 0:
+        fig.add_trace(
+            go.Bar(
+                x=ordered_levels,
+                y=[0, 0, 0, 0, 0],
+                marker_color=palette,
+                hoverinfo="skip",
+            )
+        )
+        apply_editorial_plotly_layout(
+            fig,
+            title=f"Risk Classification Distribution — {scope_label}",
+            xaxis_title="Risk Classification",
+            yaxis_title="Assessed Records",
+            height=310,
+        )
+        fig.update_yaxes(range=[0, 10])
+        return _add_pending_annotation(
+            fig,
+            "No risk assessments recorded yet for this scope.<br>"
+            "Select an article below and click 'Assess Misinformation Risk'.",
+        )
+
+    fig.add_trace(
+        go.Bar(
+            x=ordered_levels,
+            y=values,
+            marker_color=palette,
+            text=values,
+            textposition="auto",
+        )
+    )
+    apply_editorial_plotly_layout(
+        fig,
+        title=f"Risk Classification Distribution — {scope_label}",
+        xaxis_title="Risk Classification",
+        yaxis_title="Assessed Records",
+        height=310,
+    )
+    fig.update_yaxes(rangemode="tozero", dtick=1 if total <= 10 else None)
+    return fig
+
+
+def build_risk_factor_scores_chart(
+    assessment_label: str,
+    factors: list[object],
+) -> go.Figure:
+    """Plot evaluated indicator scores (0-100), explicitly excluding unavailable factors."""
+    evaluated = [
+        f
+        for f in factors
+        if getattr(f, "status", None) in {"normal", "suspicious"}
+        and getattr(f, "score", None) is not None
+    ]
+
+    fig = go.Figure()
+    if not evaluated:
+        fig.add_trace(
+            go.Bar(
+                x=[0],
+                y=["No Evaluated Indicators"],
+                orientation="h",
+                marker_color=COLORS["stone"],
+                hoverinfo="skip",
+            )
+        )
+        apply_editorial_plotly_layout(
+            fig,
+            title=f"Evaluated Indicator Scores — {assessment_label}",
+            xaxis_title="Indicator Score (0–100)",
+            yaxis_title="",
+            height=290,
+        )
+        fig.update_xaxes(range=[0, 100])
+        return _add_pending_annotation(
+            fig,
+            "Zero scorable indicators were available for this assessment.<br>"
+            "Unavailable indicators are excluded rather than plotted as zero.",
+        )
+
+    labels = [str(getattr(f, "label", getattr(f, "name", ""))) for f in evaluated]
+    scores = [float(getattr(f, "score")) for f in evaluated]
+    statuses = [str(getattr(f, "status")) for f in evaluated]
+    bar_colors = [
+        COLORS["muted_red"] if st_val == "suspicious" else COLORS["deep_burgundy"]
+        for st_val in statuses
+    ]
+
+    fig.add_trace(
+        go.Bar(
+            x=scores,
+            y=labels,
+            orientation="h",
+            marker_color=bar_colors,
+            text=[f"{sc:.1f}" for sc in scores],
+            textposition="auto",
+        )
+    )
+    apply_editorial_plotly_layout(
+        fig,
+        title=f"Evaluated Indicator Scores — {assessment_label}",
+        xaxis_title="Indicator Score (0–100, excluding unavailable)",
+        yaxis_title="",
+        height=max(260, 75 + 48 * len(evaluated)),
+    )
+    fig.update_xaxes(range=[0, 105])
+    return fig
+
+
+def build_risk_history_trend_chart(
+    article_label: str,
+    history_items: list[object],
+) -> go.Figure:
+    """Plot chronological risk score history, excluding NULL scores."""
+    chronological = list(reversed(history_items))
+    scored = [
+        item for item in chronological if getattr(item, "risk_score", None) is not None
+    ]
+
+    fig = go.Figure()
+    if not scored:
+        fig.add_trace(
+            go.Scatter(
+                x=[],
+                y=[],
+                mode="lines+markers",
+                name="Risk Score",
+                line={"color": COLORS["deep_burgundy"], "width": 2},
+            )
+        )
+        apply_editorial_plotly_layout(
+            fig,
+            title=f"Assessment Score History — {article_label}",
+            xaxis_title="Assessment Timestamp",
+            yaxis_title="Risk Score (0–100)",
+            height=290,
+        )
+        return _add_pending_annotation(
+            fig,
+            "No numeric risk scores available in assessment history.<br>"
+            "Records with NULL scores are omitted from the numeric trend.",
+        )
+
+    x_labels = [
+        f"#{getattr(item, 'id')} ({getattr(item, 'assessed_at')})"
+        for item in scored
+    ]
+    y_scores = [float(getattr(item, "risk_score")) for item in scored]
+
+    fig.add_trace(
+        go.Scatter(
+            x=x_labels,
+            y=y_scores,
+            mode="lines+markers",
+            name="Risk Score",
+            line={"color": COLORS["deep_burgundy"], "width": 2},
+            marker={"color": COLORS["antique_gold"], "size": 8},
+        )
+    )
+    apply_editorial_plotly_layout(
+        fig,
+        title=f"Assessment Score History — {article_label}",
+        xaxis_title="Assessment Run (Chronological)",
+        yaxis_title="Risk Score (0–100)",
+        height=290,
+    )
+    fig.update_yaxes(range=[0, 105])
+    return fig
+

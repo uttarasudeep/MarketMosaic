@@ -21,6 +21,7 @@ from api.client import (  # noqa: E402
     MarketMosaicApiClient,
     NewsArticleRecord,
     NewsListResponse,
+    RiskListResponse,
 )
 from app import load_frontend_context  # noqa: E402
 from components.charts import (  # noqa: E402
@@ -182,6 +183,14 @@ def test_streamlit_app_renders_online_companies_and_reports_state() -> None:
                 data=NewsListResponse(total=0, limit=10, offset=0, items=[]),
             ),
         ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_risk_assessments",
+            return_value=ApiResult(
+                ok=True,
+                data=RiskListResponse(total=0, limit=100, offset=0, items=[]),
+            ),
+        ),
     ):
         at = AppTest.from_file(app_path, default_timeout=15)
         at.run()
@@ -334,6 +343,14 @@ def test_news_explorer_renders_articles_filters_search_empty_and_error_states() 
             return_value=ApiResult(
                 ok=True,
                 data=NewsListResponse(total=0, limit=10, offset=0, items=[]),
+            ),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_risk_assessments",
+            return_value=ApiResult(
+                ok=True,
+                data=RiskListResponse(total=0, limit=100, offset=0, items=[]),
             ),
         ),
     ):

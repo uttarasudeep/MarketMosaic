@@ -9,6 +9,13 @@ from app.schemas.news import (
     NewsIngestResponse,
     NewsListResponse,
 )
+from app.schemas.risk import (
+    RiskAssessmentResponse,
+    RiskFactorResponse,
+    RiskHistoryResponse,
+    RiskListResponse,
+    RiskRecordResponse,
+)
 
 __all__ = [
     "CompanyCreate",
@@ -21,4 +28,9 @@ __all__ = [
     "NewsIngestResponse",
     "NewsListResponse",
     "RejectedRowResponse",
+    "RiskAssessmentResponse",
+    "RiskFactorResponse",
+    "RiskHistoryResponse",
+    "RiskListResponse",
+    "RiskRecordResponse",
 ]
