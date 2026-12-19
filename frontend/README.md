@@ -27,12 +27,13 @@ frontend/
 │   ├── stock_explorer.py    # Company dossier, OHLCV empty state & CSV import form
 │   ├── news_explorer.py     # Editorial news filter & empty state
 │   ├── sentiment.py         # FinBERT sentiment analysis & historical analytics
-│   ├── risk_analysis.py     # Explainable misinformation-risk framework
+│   ├── risk_analysis.py     # Explainable misinformation-risk analysis & history
 │   └── reports.py           # Analytical report suite & OpenPyXL registry export
 └── tests/
     ├── __init__.py
     ├── test_api_client.py
     ├── test_frontend_components.py
+    ├── test_risk_page.py
     └── test_sentiment_page.py
 ```
 
@@ -99,7 +100,13 @@ From `MarketMosaic/frontend`:
 
 - Deep Burgundy (`#512C35`) & Warm Sand (`#F2EEE7`) editorial UI with `Cormorant Garamond`, `Manrope`, and `IBM Plex Mono`.
 - Six-page navigation shell (`Dashboard`, `Stock Explorer`, `News Explorer`, `Sentiment Analysis`, `Misinformation Risk`, `Reports`).
-- Live integration with `GET /health`, `GET /api/companies`, `GET /api/news`, `POST /api/news/ingest`, and `/api/sentiment` endpoints (plus offline 8-company reference fallback when the backend is unavailable).
+- Live integration with `GET /health`, `GET /api/companies`, `GET /api/news`, `POST /api/news/ingest`, `/api/sentiment`, and `/api/risk` endpoints (plus offline 8-company reference fallback when the backend is unavailable).
+- Interactive `Misinformation Risk` page (`pages/risk_analysis.py`) wired to `POST /api/risk/analyse/{article_id}`, `GET /api/risk/article/{article_id}`, and `GET /api/risk` (see `backend/README.md` for indicator formulas, heuristic weights, and the 40% minimum coverage methodology):
+  - **Overview & Distribution:** Returned record count, scorable count (`>= 40%` coverage), average numeric score (excluding `NULL` scores), and Burgundy/Sand classification distribution chart.
+  - **Article Analysis & Explainability:** Persisted article selector with an explicit **Assess Misinformation Risk** button (never auto-runs on page reruns), individual factor cards (`Extreme Sentiment Polarity`, `Sentiment-Price Divergence`, `Source Metadata Completeness`, `Repeated or Duplicate Content`, and excluded `Publisher Credibility`), evaluated-only indicator bar chart, and expandable raw evidence JSON.
+  - **Historical Assessments:** Newest-first assessment history table and chronological score trend (omitting `NULL` scores).
+  - **Assessment Explorer:** Filters by company symbol, risk level, search query, optional score range, and 10-row pagination.
+  - **Unavailable & Insufficient Data Handling:** Displays `None` scores as `"Not available"` (never `0`), renders an explicit `"Insufficient Data"` callout below 40% coverage, and avoids fabricating chart values.
 - Interactive `Sentiment Analysis` page wired to `POST /api/sentiment/analyse/{article_id}`, `GET /api/sentiment/article/{article_id}/history`, and `GET /api/sentiment`, with KPIs, distribution/trend charts, and stored results table.
 - Editorial `News Explorer` displaying persisted articles with company filter, headline/snippet search, publisher filter, pagination, clickable source links, and explicit 12-hour delay disclosure.
 - Dynamic company selector and issuer dossier on `Stock Explorer`.
@@ -109,5 +116,4 @@ From `MarketMosaic/frontend`:
 ### Pending Backend Integration (Explicit Empty States Only)
 
 - Historical OHLCV retrieval (`GET` stock time-series for price/volume charts and OHLCV metrics).
-- Explainable misinformation-risk assessment (`risk_assessments`).
 - Analytical Excel report suites (`Financial Analytics`, `News Sentiment`, `Misinformation Risk` remain disabled until backend datasets exist).

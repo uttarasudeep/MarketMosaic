@@ -15,6 +15,9 @@ from components.charts import (
     build_prepared_sentiment_distribution_chart,
     build_prepared_sentiment_trend_chart,
     build_prepared_volume_chart,
+    build_risk_distribution_chart,
+    build_risk_factor_scores_chart,
+    build_risk_history_trend_chart,
 )
 from components.layout import (
     inject_global_styles,
@@ -32,6 +35,9 @@ __all__ = [
     "build_prepared_sentiment_distribution_chart",
     "build_prepared_sentiment_trend_chart",
     "build_prepared_volume_chart",
+    "build_risk_distribution_chart",
+    "build_risk_factor_scores_chart",
+    "build_risk_history_trend_chart",
     "inject_global_styles",
     "render_backend_status_banner",
     "render_companies_table",

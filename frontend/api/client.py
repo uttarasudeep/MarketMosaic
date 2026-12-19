@@ -14,6 +14,8 @@ T = TypeVar("T")
 # Sized for 8 sequential GNews calls (8 * 10.0s request timeout + 7 * 1.05s pacing = 87.35s)
 DEFAULT_NEWS_INGEST_TIMEOUT_SECONDS: float = 95.0
 DEFAULT_SINGLE_COMPANY_INGEST_TIMEOUT_SECONDS: float = 25.0
+# Sized for initial ProsusAI/finbert model loading and CPU inference
+DEFAULT_SENTIMENT_ANALYSIS_TIMEOUT_SECONDS: float = 120.0
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,209 @@ class NewsListResponse:
             for item in raw_items
             if isinstance(item, dict)
         ]
+        return cls(
+            total=int(payload["total"]),
+            limit=int(payload["limit"]),
+            offset=int(payload["offset"]),
+            items=items,
+        )
+
+
+@dataclass(frozen=True)
+class RiskFactorRecord:
+    """Typed frontend representation of a backend RiskFactorResponse object."""
+
+    name: str
+    label: str
+    status: str
+    score: float | None
+    weight: float
+    effective_weight: float
+    weighted_contribution: float | None
+    evidence: dict[str, Any]
+    reason: str
+    unavailable_reason: str | None = None
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> RiskFactorRecord:
+        raw_score = payload.get("score")
+        raw_contrib = payload.get("weighted_contribution")
+        raw_evidence = payload.get("evidence")
+        return cls(
+            name=str(payload["name"]),
+            label=str(payload["label"]),
+            status=str(payload["status"]),
+            score=float(raw_score) if raw_score is not None else None,
+            weight=float(payload["weight"]),
+            effective_weight=float(payload["effective_weight"]),
+            weighted_contribution=(
+                float(raw_contrib) if raw_contrib is not None else None
+            ),
+            evidence=dict(raw_evidence) if isinstance(raw_evidence, dict) else {},
+            reason=str(payload["reason"]),
+            unavailable_reason=(
+                str(payload["unavailable_reason"])
+                if payload.get("unavailable_reason") is not None
+                else None
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class RiskAssessmentRecord:
+    """Typed frontend representation of a backend RiskAssessmentResponse object."""
+
+    id: int
+    article_id: int
+    risk_score: float | None
+    risk_level: str
+    coverage_ratio: float
+    min_coverage_threshold: float
+    is_sufficient_coverage: bool
+    indicators_evaluated: int
+    indicators_unavailable: int
+    evaluated_indicator_names: list[str]
+    risk_factors: list[RiskFactorRecord]
+    explanation: str
+    methodology_note: str
+    assessed_at: str
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> RiskAssessmentRecord:
+        raw_factors = payload.get("risk_factors")
+        if not isinstance(raw_factors, list):
+            raise ValueError("Expected 'risk_factors' list in risk assessment payload.")
+        factors = [
+            RiskFactorRecord.from_dict(item)
+            for item in raw_factors
+            if isinstance(item, dict)
+        ]
+        if len(factors) != len(raw_factors):
+            raise ValueError("Expected object elements in 'risk_factors'.")
+
+        raw_eval_names = payload.get("evaluated_indicator_names", [])
+        if not isinstance(raw_eval_names, list):
+            raise ValueError("Expected 'evaluated_indicator_names' list.")
+
+        raw_score = payload.get("risk_score")
+        return cls(
+            id=int(payload["id"]),
+            article_id=int(payload["article_id"]),
+            risk_score=float(raw_score) if raw_score is not None else None,
+            risk_level=str(payload["risk_level"]),
+            coverage_ratio=float(payload["coverage_ratio"]),
+            min_coverage_threshold=float(payload["min_coverage_threshold"]),
+            is_sufficient_coverage=bool(payload["is_sufficient_coverage"]),
+            indicators_evaluated=int(payload["indicators_evaluated"]),
+            indicators_unavailable=int(payload["indicators_unavailable"]),
+            evaluated_indicator_names=[str(name) for name in raw_eval_names],
+            risk_factors=factors,
+            explanation=str(payload["explanation"]),
+            methodology_note=str(payload["methodology_note"]),
+            assessed_at=str(payload["assessed_at"]),
+        )
+
+
+@dataclass(frozen=True)
+class RiskRecord(RiskAssessmentRecord):
+    """Typed frontend representation of a backend RiskRecordResponse object."""
+
+    headline: str = ""
+    article_url: str = ""
+    publisher: str | None = None
+    published_at: str | None = None
+    company_id: int | None = None
+    company_symbol: str | None = None
+    company_name: str | None = None
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> RiskRecord:
+        base = RiskAssessmentRecord.from_dict(payload)
+        return cls(
+            id=base.id,
+            article_id=base.article_id,
+            risk_score=base.risk_score,
+            risk_level=base.risk_level,
+            coverage_ratio=base.coverage_ratio,
+            min_coverage_threshold=base.min_coverage_threshold,
+            is_sufficient_coverage=base.is_sufficient_coverage,
+            indicators_evaluated=base.indicators_evaluated,
+            indicators_unavailable=base.indicators_unavailable,
+            evaluated_indicator_names=base.evaluated_indicator_names,
+            risk_factors=base.risk_factors,
+            explanation=base.explanation,
+            methodology_note=base.methodology_note,
+            assessed_at=base.assessed_at,
+            headline=str(payload["headline"]),
+            article_url=str(payload["article_url"]),
+            publisher=(
+                str(payload["publisher"]) if payload.get("publisher") is not None else None
+            ),
+            published_at=(
+                str(payload["published_at"])
+                if payload.get("published_at") is not None
+                else None
+            ),
+            company_id=(
+                int(payload["company_id"]) if payload.get("company_id") is not None else None
+            ),
+            company_symbol=(
+                str(payload["company_symbol"])
+                if payload.get("company_symbol") is not None
+                else None
+            ),
+            company_name=(
+                str(payload["company_name"])
+                if payload.get("company_name") is not None
+                else None
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class RiskHistoryResponse:
+    """Typed frontend representation of GET /api/risk/article/{article_id}."""
+
+    article_id: int
+    total: int
+    items: list[RiskAssessmentRecord]
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> RiskHistoryResponse:
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, list):
+            raise ValueError("Expected 'items' list in risk history response.")
+        items: list[RiskAssessmentRecord] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                raise ValueError("Expected object elements in risk history 'items'.")
+            items.append(RiskAssessmentRecord.from_dict(item))
+        return cls(
+            article_id=int(payload["article_id"]),
+            total=int(payload["total"]),
+            items=items,
+        )
+
+
+@dataclass(frozen=True)
+class RiskListResponse:
+    """Paginated risk assessment response returned by GET /api/risk."""
+
+    total: int
+    limit: int
+    offset: int
+    items: list[RiskRecord]
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> RiskListResponse:
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, list):
+            raise ValueError("Expected 'items' list in risk list response.")
+        items: list[RiskRecord] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                raise ValueError("Expected object elements in risk list 'items'.")
+            items.append(RiskRecord.from_dict(item))
         return cls(
             total=int(payload["total"]),
             limit=int(payload["limit"]),
@@ -263,6 +468,209 @@ class SentimentListResponse:
             if not isinstance(item, dict):
                 raise ValueError("Expected object elements in sentiment list 'items'.")
             items.append(SentimentRecord.from_dict(item))
+        return cls(
+            total=int(payload["total"]),
+            limit=int(payload["limit"]),
+            offset=int(payload["offset"]),
+            items=items,
+        )
+
+
+@dataclass(frozen=True)
+class RiskFactorRecord:
+    """Typed frontend representation of a backend RiskFactorResponse object."""
+
+    name: str
+    label: str
+    status: str
+    score: float | None
+    weight: float
+    effective_weight: float
+    weighted_contribution: float | None
+    evidence: dict[str, Any]
+    reason: str
+    unavailable_reason: str | None = None
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> RiskFactorRecord:
+        raw_score = payload.get("score")
+        raw_contrib = payload.get("weighted_contribution")
+        raw_evidence = payload.get("evidence")
+        return cls(
+            name=str(payload["name"]),
+            label=str(payload["label"]),
+            status=str(payload["status"]),
+            score=float(raw_score) if raw_score is not None else None,
+            weight=float(payload["weight"]),
+            effective_weight=float(payload["effective_weight"]),
+            weighted_contribution=(
+                float(raw_contrib) if raw_contrib is not None else None
+            ),
+            evidence=dict(raw_evidence) if isinstance(raw_evidence, dict) else {},
+            reason=str(payload["reason"]),
+            unavailable_reason=(
+                str(payload["unavailable_reason"])
+                if payload.get("unavailable_reason") is not None
+                else None
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class RiskAssessmentRecord:
+    """Typed frontend representation of a backend RiskAssessmentResponse object."""
+
+    id: int
+    article_id: int
+    risk_score: float | None
+    risk_level: str
+    coverage_ratio: float
+    min_coverage_threshold: float
+    is_sufficient_coverage: bool
+    indicators_evaluated: int
+    indicators_unavailable: int
+    evaluated_indicator_names: list[str]
+    risk_factors: list[RiskFactorRecord]
+    explanation: str
+    methodology_note: str
+    assessed_at: str
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> RiskAssessmentRecord:
+        raw_factors = payload.get("risk_factors")
+        if not isinstance(raw_factors, list):
+            raise ValueError("Expected 'risk_factors' list in risk assessment payload.")
+        factors = [
+            RiskFactorRecord.from_dict(item)
+            for item in raw_factors
+            if isinstance(item, dict)
+        ]
+        if len(factors) != len(raw_factors):
+            raise ValueError("Expected object elements in 'risk_factors'.")
+
+        raw_eval_names = payload.get("evaluated_indicator_names", [])
+        if not isinstance(raw_eval_names, list):
+            raise ValueError("Expected 'evaluated_indicator_names' list.")
+
+        raw_score = payload.get("risk_score")
+        return cls(
+            id=int(payload["id"]),
+            article_id=int(payload["article_id"]),
+            risk_score=float(raw_score) if raw_score is not None else None,
+            risk_level=str(payload["risk_level"]),
+            coverage_ratio=float(payload["coverage_ratio"]),
+            min_coverage_threshold=float(payload["min_coverage_threshold"]),
+            is_sufficient_coverage=bool(payload["is_sufficient_coverage"]),
+            indicators_evaluated=int(payload["indicators_evaluated"]),
+            indicators_unavailable=int(payload["indicators_unavailable"]),
+            evaluated_indicator_names=[str(name) for name in raw_eval_names],
+            risk_factors=factors,
+            explanation=str(payload["explanation"]),
+            methodology_note=str(payload["methodology_note"]),
+            assessed_at=str(payload["assessed_at"]),
+        )
+
+
+@dataclass(frozen=True)
+class RiskRecord(RiskAssessmentRecord):
+    """Typed frontend representation of a backend RiskRecordResponse object."""
+
+    headline: str = ""
+    article_url: str = ""
+    publisher: str | None = None
+    published_at: str | None = None
+    company_id: int | None = None
+    company_symbol: str | None = None
+    company_name: str | None = None
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> RiskRecord:
+        base = RiskAssessmentRecord.from_dict(payload)
+        return cls(
+            id=base.id,
+            article_id=base.article_id,
+            risk_score=base.risk_score,
+            risk_level=base.risk_level,
+            coverage_ratio=base.coverage_ratio,
+            min_coverage_threshold=base.min_coverage_threshold,
+            is_sufficient_coverage=base.is_sufficient_coverage,
+            indicators_evaluated=base.indicators_evaluated,
+            indicators_unavailable=base.indicators_unavailable,
+            evaluated_indicator_names=base.evaluated_indicator_names,
+            risk_factors=base.risk_factors,
+            explanation=base.explanation,
+            methodology_note=base.methodology_note,
+            assessed_at=base.assessed_at,
+            headline=str(payload["headline"]),
+            article_url=str(payload["article_url"]),
+            publisher=(
+                str(payload["publisher"]) if payload.get("publisher") is not None else None
+            ),
+            published_at=(
+                str(payload["published_at"])
+                if payload.get("published_at") is not None
+                else None
+            ),
+            company_id=(
+                int(payload["company_id"]) if payload.get("company_id") is not None else None
+            ),
+            company_symbol=(
+                str(payload["company_symbol"])
+                if payload.get("company_symbol") is not None
+                else None
+            ),
+            company_name=(
+                str(payload["company_name"])
+                if payload.get("company_name") is not None
+                else None
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class RiskHistoryResponse:
+    """Typed frontend representation of GET /api/risk/article/{article_id}."""
+
+    article_id: int
+    total: int
+    items: list[RiskAssessmentRecord]
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> RiskHistoryResponse:
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, list):
+            raise ValueError("Expected 'items' list in risk history response.")
+        items: list[RiskAssessmentRecord] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                raise ValueError("Expected object elements in risk history 'items'.")
+            items.append(RiskAssessmentRecord.from_dict(item))
+        return cls(
+            article_id=int(payload["article_id"]),
+            total=int(payload["total"]),
+            items=items,
+        )
+
+
+@dataclass(frozen=True)
+class RiskListResponse:
+    """Paginated risk assessment response returned by GET /api/risk."""
+
+    total: int
+    limit: int
+    offset: int
+    items: list[RiskRecord]
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> RiskListResponse:
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, list):
+            raise ValueError("Expected 'items' list in risk list response.")
+        items: list[RiskRecord] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                raise ValueError("Expected object elements in risk list 'items'.")
+            items.append(RiskRecord.from_dict(item))
         return cls(
             total=int(payload["total"]),
             limit=int(payload["limit"]),
@@ -614,9 +1022,17 @@ class MarketMosaicApiClient:
             )
         return ApiResult(ok=True, data=parsed, status_code=result.status_code)
 
-    def analyse_article(self, article_id: int) -> ApiResult[SentimentResultRecord]:
+    def analyse_article(
+        self,
+        article_id: int,
+        timeout: float = DEFAULT_SENTIMENT_ANALYSIS_TIMEOUT_SECONDS,
+    ) -> ApiResult[SentimentResultRecord]:
         """Call POST /api/sentiment/analyse/{article_id} to run and persist FinBERT sentiment."""
-        result = self._request_json("POST", f"/api/sentiment/analyse/{article_id}")
+        result = self._request_json(
+            "POST",
+            f"/api/sentiment/analyse/{article_id}",
+            timeout=timeout,
+        )
         if not result.ok:
             return ApiResult(
                 ok=False,
@@ -702,6 +1118,122 @@ class MarketMosaicApiClient:
                 ok=False,
                 status_code=result.status_code,
                 error=f"Malformed sentiment list payload: {exc}",
+            )
+        return ApiResult(ok=True, data=parsed, status_code=result.status_code)
+
+    def analyse_article_risk(
+        self,
+        article_id: int,
+        data_type: str | None = None,
+        data_source: str | None = None,
+    ) -> ApiResult[RiskAssessmentRecord]:
+        """Call POST /api/risk/analyse/{article_id} to compute and persist risk signals."""
+        params: dict[str, str] = {}
+        if data_type and data_type.strip():
+            params["data_type"] = data_type.strip().lower()
+        if data_source and data_source.strip():
+            params["data_source"] = data_source.strip()
+
+        result = self._request_json(
+            "POST",
+            f"/api/risk/analyse/{article_id}",
+            params=params or None,
+        )
+        if not result.ok:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=result.error,
+                is_connection_error=result.is_connection_error,
+            )
+        if not isinstance(result.data, dict):
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error="Expected a JSON object from /api/risk/analyse/{article_id}.",
+            )
+        try:
+            parsed = RiskAssessmentRecord.from_dict(result.data)
+        except (KeyError, TypeError, ValueError) as exc:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=f"Malformed risk assessment payload: {exc}",
+            )
+        return ApiResult(ok=True, data=parsed, status_code=result.status_code)
+
+    def get_article_risk_history(
+        self, article_id: int
+    ) -> ApiResult[RiskHistoryResponse]:
+        """Call GET /api/risk/article/{article_id}."""
+        result = self._request_json("GET", f"/api/risk/article/{article_id}")
+        if not result.ok:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=result.error,
+                is_connection_error=result.is_connection_error,
+            )
+        if not isinstance(result.data, dict):
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error="Expected a JSON object from /api/risk/article/{article_id}.",
+            )
+        try:
+            parsed = RiskHistoryResponse.from_dict(result.data)
+        except (KeyError, TypeError, ValueError) as exc:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=f"Malformed risk history payload: {exc}",
+            )
+        return ApiResult(ok=True, data=parsed, status_code=result.status_code)
+
+    def list_risk_assessments(
+        self,
+        symbol: str | None = None,
+        risk_level: str | None = None,
+        min_score: float | None = None,
+        max_score: float | None = None,
+        q: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> ApiResult[RiskListResponse]:
+        """Call GET /api/risk with optional filters and pagination."""
+        params: dict[str, str | int | float] = {"limit": limit, "offset": offset}
+        if symbol and symbol.strip():
+            params["symbol"] = symbol.strip().upper()
+        if risk_level and risk_level.strip():
+            params["risk_level"] = risk_level.strip()
+        if min_score is not None:
+            params["min_score"] = min_score
+        if max_score is not None:
+            params["max_score"] = max_score
+        if q and q.strip():
+            params["q"] = q.strip()
+
+        result = self._request_json("GET", "/api/risk", params=params)
+        if not result.ok:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=result.error,
+                is_connection_error=result.is_connection_error,
+            )
+        if not isinstance(result.data, dict):
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error="Expected a JSON object from /api/risk.",
+            )
+        try:
+            parsed = RiskListResponse.from_dict(result.data)
+        except (KeyError, TypeError, ValueError) as exc:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=f"Malformed risk list payload: {exc}",
             )
         return ApiResult(ok=True, data=parsed, status_code=result.status_code)
 

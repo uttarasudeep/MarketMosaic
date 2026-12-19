@@ -13,8 +13,12 @@ if str(FRONTEND_DIR) not in sys.path:
     sys.path.insert(0, str(FRONTEND_DIR))
 
 from api.client import (  # noqa: E402
+    DEFAULT_SENTIMENT_ANALYSIS_TIMEOUT_SECONDS,
     CompanyRecord,
     MarketMosaicApiClient,
+    RiskAssessmentRecord,
+    RiskHistoryResponse,
+    RiskListResponse,
     SentimentHistoryResponse,
     SentimentListResponse,
     SentimentRecord,
@@ -337,6 +341,27 @@ def test_analyse_article_parses_result_and_posts_correct_path() -> None:
     _, kwargs = session.request.call_args
     assert kwargs["method"] == "POST"
     assert kwargs["url"] == "http://127.0.0.1:8000/api/sentiment/analyse/7"
+    assert kwargs["timeout"] == DEFAULT_SENTIMENT_ANALYSIS_TIMEOUT_SECONDS
+
+
+def test_analyse_article_handles_timeout_and_custom_timeout() -> None:
+    session = MagicMock(spec=requests.Session)
+    session.request.side_effect = requests.Timeout("timed out")
+    client = MarketMosaicApiClient(base_url="http://127.0.0.1:8000", session=session)
+
+    result = client.analyse_article(7)
+    assert result.ok is False
+    assert result.is_connection_error is True
+    assert "120.0s" in (result.error or "")
+    _, kwargs = session.request.call_args
+    assert kwargs["timeout"] == 120.0
+
+    custom_res = client.analyse_article(7, timeout=90.0)
+    assert custom_res.ok is False
+    assert custom_res.is_connection_error is True
+    assert "90.0s" in (custom_res.error or "")
+    _, kwargs = session.request.call_args
+    assert kwargs["timeout"] == 90.0
 
 
 def test_analyse_article_handles_backend_error_and_malformed_payload() -> None:
@@ -466,3 +491,181 @@ def test_list_sentiment_results_handles_malformed_and_http_errors() -> None:
     assert http_err.ok is False
     assert http_err.status_code == 400
     assert "must not be blank" in (http_err.error or "")
+
+
+def _sample_risk_payload(
+    *,
+    assessment_id: int = 1,
+    article_id: int = 7,
+    risk_score: float | None = 22.5,
+    risk_level: str = "Low",
+    include_article_meta: bool = False,
+) -> dict:
+    payload: dict = {
+        "id": assessment_id,
+        "article_id": article_id,
+        "risk_score": risk_score,
+        "risk_level": risk_level,
+        "coverage_ratio": 0.65,
+        "min_coverage_threshold": 0.40,
+        "is_sufficient_coverage": risk_level != "Insufficient Data",
+        "indicators_evaluated": 2 if risk_score is not None else 0,
+        "indicators_unavailable": 3 if risk_score is not None else 5,
+        "evaluated_indicator_names": (
+            ["extreme_sentiment", "source_metadata_completeness"]
+            if risk_score is not None
+            else []
+        ),
+        "risk_factors": [
+            {
+                "name": "extreme_sentiment",
+                "label": "Extreme Sentiment Polarity",
+                "status": "normal" if risk_score is not None else "unavailable",
+                "score": 18.0 if risk_score is not None else None,
+                "weight": 0.25,
+                "effective_weight": 0.5556 if risk_score is not None else 0.0,
+                "weighted_contribution": 10.0 if risk_score is not None else None,
+                "evidence": {"raw_extremity": 0.47},
+                "reason": "Normal tone.",
+                "unavailable_reason": None if risk_score is not None else "Missing sentiment",
+            }
+        ],
+        "explanation": "Evaluated indicators.",
+        "methodology_note": "Heuristic design choice.",
+        "assessed_at": "2026-12-19 10:00:00",
+    }
+    if include_article_meta:
+        payload.update(
+            {
+                "headline": "HDFC Bank steady Q3 update",
+                "article_url": "https://example.com/hdfc",
+                "publisher": "Mint",
+                "published_at": "2026-12-19T06:00:00Z",
+                "company_id": 1,
+                "company_symbol": "HDFCBANK",
+                "company_name": "HDFC Bank",
+            }
+        )
+    return payload
+
+
+def test_analyse_article_risk_parses_result_and_preserves_null_score() -> None:
+    session = MagicMock(spec=requests.Session)
+    session.request.return_value = _mock_response(
+        200,
+        _sample_risk_payload(
+            assessment_id=14,
+            article_id=7,
+            risk_score=None,
+            risk_level="Insufficient Data",
+        ),
+    )
+    client = MarketMosaicApiClient(base_url="http://127.0.0.1:8000", session=session)
+
+    result = client.analyse_article_risk(7)
+
+    assert result.ok is True
+    assert isinstance(result.data, RiskAssessmentRecord)
+    assert result.data.id == 14
+    assert result.data.risk_score is None
+    assert result.data.risk_level == "Insufficient Data"
+    assert result.data.risk_factors[0].score is None
+    assert result.data.risk_factors[0].weighted_contribution is None
+    _, kwargs = session.request.call_args
+    assert kwargs["method"] == "POST"
+    assert kwargs["url"] == "http://127.0.0.1:8000/api/risk/analyse/7"
+
+
+def test_analyse_article_risk_handles_timeout_and_http_errors() -> None:
+    session = MagicMock(spec=requests.Session)
+    session.request.side_effect = requests.Timeout("timed out")
+    client = MarketMosaicApiClient(session=session)
+
+    timeout_res = client.analyse_article_risk(7)
+    assert timeout_res.ok is False
+    assert timeout_res.is_connection_error is True
+
+    session.request.side_effect = None
+    session.request.return_value = _mock_response(
+        404, {"detail": "News article with id 7 was not found."}
+    )
+    not_found = client.analyse_article_risk(7)
+    assert not_found.ok is False
+    assert not_found.status_code == 404
+    assert "not found" in (not_found.error or "")
+
+
+def test_get_article_risk_history_parses_records_and_malformed_payload() -> None:
+    session = MagicMock(spec=requests.Session)
+    session.request.return_value = _mock_response(
+        200,
+        {
+            "article_id": 7,
+            "total": 1,
+            "items": [_sample_risk_payload(assessment_id=3, article_id=7, risk_score=31.5, risk_level="Moderate")],
+        },
+    )
+    client = MarketMosaicApiClient(base_url="http://127.0.0.1:8000", session=session)
+
+    res = client.get_article_risk_history(7)
+    assert res.ok is True
+    assert isinstance(res.data, RiskHistoryResponse)
+    assert res.data.total == 1
+    assert res.data.items[0].risk_score == 31.5
+    _, kwargs = session.request.call_args
+    assert kwargs["url"] == "http://127.0.0.1:8000/api/risk/article/7"
+
+    session.request.return_value = _mock_response(200, {"article_id": 7, "total": 1, "items": "invalid"})
+    bad = client.get_article_risk_history(7)
+    assert bad.ok is False
+    assert "Malformed risk history payload" in (bad.error or "")
+
+
+def test_list_risk_assessments_passes_filters_and_preserves_null_scores() -> None:
+    session = MagicMock(spec=requests.Session)
+    session.request.return_value = _mock_response(
+        200,
+        {
+            "total": 1,
+            "limit": 10,
+            "offset": 20,
+            "items": [
+                _sample_risk_payload(
+                    assessment_id=9,
+                    article_id=7,
+                    risk_score=None,
+                    risk_level="Insufficient Data",
+                    include_article_meta=True,
+                )
+            ],
+        },
+    )
+    client = MarketMosaicApiClient(base_url="http://127.0.0.1:8000", session=session)
+
+    res = client.list_risk_assessments(
+        symbol=" hdfcbank ",
+        risk_level="Insufficient Data",
+        min_score=0.0,
+        max_score=80.0,
+        q="deposit",
+        limit=10,
+        offset=20,
+    )
+
+    assert res.ok is True
+    assert isinstance(res.data, RiskListResponse)
+    assert res.data.total == 1
+    assert res.data.items[0].risk_score is None
+    assert res.data.items[0].company_symbol == "HDFCBANK"
+    _, kwargs = session.request.call_args
+    assert kwargs["method"] == "GET"
+    assert kwargs["url"] == "http://127.0.0.1:8000/api/risk"
+    assert kwargs["params"] == {
+        "limit": 10,
+        "offset": 20,
+        "symbol": "HDFCBANK",
+        "risk_level": "Insufficient Data",
+        "min_score": 0.0,
+        "max_score": 80.0,
+        "q": "deposit",
+    }
