@@ -22,6 +22,7 @@ from api.client import (  # noqa: E402
     NewsArticleRecord,
     NewsListResponse,
     RiskListResponse,
+    SentimentListResponse,
 )
 from app import load_frontend_context  # noqa: E402
 from components.charts import (  # noqa: E402
@@ -181,6 +182,14 @@ def test_streamlit_app_renders_online_companies_and_reports_state() -> None:
             return_value=ApiResult(
                 ok=True,
                 data=NewsListResponse(total=0, limit=10, offset=0, items=[]),
+            ),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_sentiment_results",
+            return_value=ApiResult(
+                ok=True,
+                data=SentimentListResponse(total=0, limit=1, offset=0, items=[]),
             ),
         ),
         patch.object(
@@ -347,6 +356,14 @@ def test_news_explorer_renders_articles_filters_search_empty_and_error_states() 
         ),
         patch.object(
             MarketMosaicApiClient,
+            "list_sentiment_results",
+            return_value=ApiResult(
+                ok=True,
+                data=SentimentListResponse(total=0, limit=1, offset=0, items=[]),
+            ),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
             "list_risk_assessments",
             return_value=ApiResult(
                 ok=True,
@@ -403,3 +420,286 @@ def test_sidebar_css_enforces_burgundy_button_contrast_tokens() -> None:
     assert "[data-testid=\"stMainBlockContainer\"]" in css
     assert "[data-testid=\"stSidebar\"] .stButton > button" not in css
     assert ".main .stButton > button" not in css
+
+
+def test_dashboard_displays_live_telemetry_counts_and_recent_news() -> None:
+    app_path = str(FRONTEND_DIR / "app.py")
+    live_companies = [CompanyRecord.from_dict(item) for item in REFERENCE_COMPANIES]
+    sample_article = NewsArticleRecord(
+        id=35,
+        company_id=5,
+        company_name="Reliance Industries",
+        company_symbol="RELIANCE",
+        headline="Reliance expands renewable energy capacity",
+        publisher="Mint",
+        content="Capacity expansion across solar units.",
+        article_url="https://example.com/reliance-solar",
+        published_at="2026-12-18T06:00:00Z",
+        collected_at="2026-12-18T18:00:00Z",
+    )
+
+    with (
+        patch.object(
+            MarketMosaicApiClient,
+            "check_health",
+            return_value=ApiResult(ok=True, data={"status": "ok", "version": "0.1.0"}),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_companies",
+            return_value=ApiResult(ok=True, data=live_companies),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_news",
+            return_value=ApiResult(
+                ok=True,
+                data=NewsListResponse(total=74, limit=100, offset=0, items=[sample_article]),
+            ),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_sentiment_results",
+            return_value=ApiResult(
+                ok=True,
+                data=SentimentListResponse(total=2, limit=1, offset=0, items=[]),
+            ),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_risk_assessments",
+            return_value=ApiResult(
+                ok=True,
+                data=RiskListResponse(total=4, limit=1, offset=0, items=[]),
+            ),
+        ),
+    ):
+        at = AppTest.from_file(app_path, default_timeout=15)
+        at.run()
+        assert not at.exception
+        rendered_md = "\n".join(m.value for m in at.markdown)
+        assert "74 Articles" in rendered_md
+        assert "2 / 4" in rendered_md
+        assert "Reliance expands renewable energy capacity" in rendered_md
+        assert "GNews ingestion adapter awaiting backend integration" not in rendered_md
+        assert "News Adapter Pending" not in rendered_md
+        assert "Historical Stock Retrieval Pending" in rendered_md
+
+
+def test_dashboard_offline_state_hides_live_telemetry_claims() -> None:
+    app_path = str(FRONTEND_DIR / "app.py")
+    with (
+        patch.object(
+            MarketMosaicApiClient,
+            "check_health",
+            return_value=ApiResult(ok=False, error="Connection refused", is_connection_error=True),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_companies",
+            return_value=ApiResult(ok=False, error="Connection refused", is_connection_error=True),
+        ),
+    ):
+        at = AppTest.from_file(app_path, default_timeout=15)
+        at.run()
+        assert not at.exception
+        rendered_md = "\n".join(m.value for m in at.markdown)
+        assert "Backend Offline · Fallback View" in rendered_md
+        assert "News Feed Offline" in rendered_md
+        assert "Connect backend to query GET /api/news" in rendered_md
+        assert "Connect backend to query sentiment &amp; risk history" in rendered_md or (
+            "Connect backend to query sentiment & risk history" in rendered_md
+        )
+        assert "Reference Only · Backend Offline" in rendered_md
+
+
+def test_dashboard_handles_news_api_failure_while_online() -> None:
+    app_path = str(FRONTEND_DIR / "app.py")
+    live_companies = [CompanyRecord.from_dict(item) for item in REFERENCE_COMPANIES]
+
+    with (
+        patch.object(
+            MarketMosaicApiClient,
+            "check_health",
+            return_value=ApiResult(ok=True, data={"status": "ok", "version": "0.1.0"}),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_companies",
+            return_value=ApiResult(ok=True, data=live_companies),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_news",
+            return_value=ApiResult(ok=False, status_code=500, error="News DB error"),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_sentiment_results",
+            return_value=ApiResult(
+                ok=True,
+                data=SentimentListResponse(total=2, limit=1, offset=0, items=[]),
+            ),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_risk_assessments",
+            return_value=ApiResult(
+                ok=True,
+                data=RiskListResponse(total=4, limit=1, offset=0, items=[]),
+            ),
+        ),
+    ):
+        at = AppTest.from_file(app_path, default_timeout=15)
+        at.run()
+        assert not at.exception
+        rendered_md = "\n".join(m.value for m in at.markdown)
+        assert "News Coverage Unavailable" in rendered_md
+        assert "Unable to retrieve count from GET /api/news" in rendered_md
+        assert "2 / 4" in rendered_md
+        assert "News · OHLCV Pending" not in rendered_md
+
+
+def test_dashboard_omits_per_company_news_counts_when_results_are_partial() -> None:
+    app_path = str(FRONTEND_DIR / "app.py")
+    live_companies = [CompanyRecord.from_dict(item) for item in REFERENCE_COMPANIES]
+    sample_article = NewsArticleRecord(
+        id=1,
+        company_id=1,
+        company_name="HDFC Bank",
+        company_symbol="HDFCBANK",
+        headline="Sample partial batch article",
+        publisher="Mint",
+        content="Snippet.",
+        article_url="https://example.com/partial-1",
+        published_at="2026-12-18T06:00:00Z",
+        collected_at="2026-12-18T18:00:00Z",
+    )
+
+    with (
+        patch.object(
+            MarketMosaicApiClient,
+            "check_health",
+            return_value=ApiResult(ok=True, data={"status": "ok", "version": "0.1.0"}),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_companies",
+            return_value=ApiResult(ok=True, data=live_companies),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_news",
+            return_value=ApiResult(
+                ok=True,
+                data=NewsListResponse(total=125, limit=100, offset=0, items=[sample_article]),
+            ),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_sentiment_results",
+            return_value=ApiResult(
+                ok=True,
+                data=SentimentListResponse(total=2, limit=1, offset=0, items=[]),
+            ),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_risk_assessments",
+            return_value=ApiResult(
+                ok=True,
+                data=RiskListResponse(total=4, limit=1, offset=0, items=[]),
+            ),
+        ),
+    ):
+        at = AppTest.from_file(app_path, default_timeout=15)
+        at.run()
+        assert not at.exception
+        rendered_md = "\n".join(m.value for m in at.markdown)
+        assert "125 Articles" in rendered_md
+        assert "1 News · OHLCV Pending" not in rendered_md
+        assert "0 News · OHLCV Pending" not in rendered_md
+        assert "Registered · OHLCV Pending" in rendered_md
+
+
+def test_dashboard_handles_partial_sentiment_and_risk_api_failures() -> None:
+    app_path = str(FRONTEND_DIR / "app.py")
+    live_companies = [CompanyRecord.from_dict(item) for item in REFERENCE_COMPANIES]
+
+    # Sentiment fails, Risk succeeds
+    with (
+        patch.object(
+            MarketMosaicApiClient,
+            "check_health",
+            return_value=ApiResult(ok=True, data={"status": "ok", "version": "0.1.0"}),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_companies",
+            return_value=ApiResult(ok=True, data=live_companies),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_news",
+            return_value=ApiResult(
+                ok=True,
+                data=NewsListResponse(total=0, limit=100, offset=0, items=[]),
+            ),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_sentiment_results",
+            return_value=ApiResult(ok=False, status_code=503, error="Sentiment unavailable"),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_risk_assessments",
+            return_value=ApiResult(
+                ok=True,
+                data=RiskListResponse(total=4, limit=1, offset=0, items=[]),
+            ),
+        ),
+    ):
+        at_sent_fail = AppTest.from_file(app_path, default_timeout=15)
+        at_sent_fail.run()
+        assert not at_sent_fail.exception
+        assert "N/A / 4" in "\n".join(m.value for m in at_sent_fail.markdown)
+
+    # Sentiment succeeds, Risk fails
+    with (
+        patch.object(
+            MarketMosaicApiClient,
+            "check_health",
+            return_value=ApiResult(ok=True, data={"status": "ok", "version": "0.1.0"}),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_companies",
+            return_value=ApiResult(ok=True, data=live_companies),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_news",
+            return_value=ApiResult(
+                ok=True,
+                data=NewsListResponse(total=0, limit=100, offset=0, items=[]),
+            ),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_sentiment_results",
+            return_value=ApiResult(
+                ok=True,
+                data=SentimentListResponse(total=2, limit=1, offset=0, items=[]),
+            ),
+        ),
+        patch.object(
+            MarketMosaicApiClient,
+            "list_risk_assessments",
+            return_value=ApiResult(ok=False, status_code=500, error="Risk DB error"),
+        ),
+    ):
+        at_risk_fail = AppTest.from_file(app_path, default_timeout=15)
+        at_risk_fail.run()
+        assert not at_risk_fail.exception
+        assert "2 / N/A" in "\n".join(m.value for m in at_risk_fail.markdown)

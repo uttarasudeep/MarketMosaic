@@ -48,7 +48,7 @@ def build_company_registry_workbook(
 
     ws["A1"] = "MARKETMOSAIC — TRACKED ISSUER REGISTRY"
     ws["A1"].font = Font(name="Georgia", size=14, bold=True, color=COLORS["deep_burgundy"].lstrip("#"))
-    ws["A2"] = f"Source: GET /api/companies | Generated: {timestamp} | Analytical feeds: Pending"
+    ws["A2"] = f"Source: GET /api/companies | Generated: {timestamp} | Scope: Tracked NSE issuer registry"
     ws["A2"].font = Font(name="Calibri", size=10, italic=True, color=COLORS["muted_taupe"].lstrip("#"))
 
     headers = ["ID", "Company Name", "Symbol", "Exchange", "Sector", "Created At"]
@@ -93,10 +93,10 @@ def render_reports(ctx: FrontendContext) -> None:
         eyebrow="INSTITUTIONAL EXPORTS · OPENPYXL",
         title="Reports",
         subtitle=(
-            "Generate structured Excel workbooks for financial analytics, news sentiment, "
-            "and misinformation-risk audits once underlying backend datasets are populated."
+            "Export the live NSE issuer registry workbook and review analytical "
+            "report readiness across market data, FinBERT sentiment, and risk analysis."
         ),
-        status_label="Analytical Exports Disabled · Data Pending",
+        status_label="Registry Export Active · Analytical Exports Pending",
         status_variant="pending",
     )
 
@@ -151,6 +151,16 @@ def render_reports(ctx: FrontendContext) -> None:
         ),
     )
 
+    sent_badge = "Workbook Export Not Yet Implemented"
+    risk_badge = "Workbook Export Not Yet Implemented"
+    if ctx.backend_online:
+        sent_res = ctx.client.list_sentiment_results(limit=1, offset=0)
+        if sent_res.ok and sent_res.data is not None:
+            sent_badge = f"{sent_res.data.total} Sentiment Run(s) · Export Pending"
+        risk_res = ctx.client.list_risk_assessments(limit=1, offset=0)
+        if risk_res.ok and risk_res.data is not None:
+            risk_badge = f"{risk_res.data.total} Risk Assessment(s) · Export Pending"
+
     report_specs = [
         (
             "Financial Analytics Reports",
@@ -161,13 +171,13 @@ def render_reports(ctx: FrontendContext) -> None:
         (
             "News Sentiment Reports",
             "FinBERT article-level probabilities, company sentiment summaries, and publisher attribution.",
-            "Pending news_articles & sentiment_results",
+            sent_badge,
             "dl_sentiment_report",
         ),
         (
             "Misinformation Risk Reports",
             "Explainable risk scores, contributing signal factors, and reviewer verification notes.",
-            "Pending risk_assessments engine",
+            risk_badge,
             "dl_risk_report",
         ),
     ]
