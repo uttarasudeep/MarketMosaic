@@ -140,6 +140,7 @@ def render_company_dossier(company: CompanyRecord, is_live_backend: bool) -> Non
 def render_companies_table(
     companies: list[CompanyRecord],
     is_live_backend: bool,
+    news_counts: dict[str, int] | None = None,
 ) -> None:
     """Render the tracked Indian equity universe in an institutional editorial table."""
     if not companies:
@@ -151,16 +152,19 @@ def render_companies_table(
         )
         return
 
-    availability_label = (
-        "Registered · OHLCV & News Pending"
-        if is_live_backend
-        else "Reference Only · Backend Offline"
-    )
-    badge_cls = "mm-badge-burgundy" if is_live_backend else "mm-badge-pending"
-
     rows_html: list[str] = []
     for company in companies:
         sector = html.escape(company.sector or "Unclassified")
+        if not is_live_backend:
+            availability_label = "Reference Only · Backend Offline"
+            badge_cls = "mm-badge-pending"
+        elif news_counts is not None and company.symbol in news_counts:
+            count = news_counts[company.symbol]
+            availability_label = f"{count} News · OHLCV Pending"
+            badge_cls = "mm-badge-burgundy" if count > 0 else "mm-badge-pending"
+        else:
+            availability_label = "Registered · OHLCV Pending"
+            badge_cls = "mm-badge-burgundy"
         rows_html.append(
             "<tr>"
             f'<td class="mm-mono" style="color:var(--mm-muted-taupe);">#{company.id}</td>'

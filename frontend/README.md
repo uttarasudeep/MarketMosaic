@@ -101,6 +101,7 @@ From `MarketMosaic/frontend`:
 - Deep Burgundy (`#512C35`) & Warm Sand (`#F2EEE7`) editorial UI with `Cormorant Garamond`, `Manrope`, and `IBM Plex Mono`.
 - Six-page navigation shell (`Dashboard`, `Stock Explorer`, `News Explorer`, `Sentiment Analysis`, `Misinformation Risk`, `Reports`).
 - Live integration with `GET /health`, `GET /api/companies`, `GET /api/news`, `POST /api/news/ingest`, `/api/sentiment`, and `/api/risk` endpoints (plus offline 8-company reference fallback when the backend is unavailable).
+- Live `Dashboard` telemetry displaying persisted counts from `GET /api/companies`, `GET /api/news`, `GET /api/sentiment`, and `GET /api/risk`, plus recent persisted articles and per-company news counts (omitted when `total > 100` fetched so partial counts are never presented as complete).
 - Interactive `Misinformation Risk` page (`pages/risk_analysis.py`) wired to `POST /api/risk/analyse/{article_id}`, `GET /api/risk/article/{article_id}`, and `GET /api/risk` (see `backend/README.md` for indicator formulas, heuristic weights, and the 40% minimum coverage methodology):
   - **Overview & Distribution:** Returned record count, scorable count (`>= 40%` coverage), average numeric score (excluding `NULL` scores), and Burgundy/Sand classification distribution chart.
   - **Article Analysis & Explainability:** Persisted article selector with an explicit **Assess Misinformation Risk** button (never auto-runs on page reruns), individual factor cards (`Extreme Sentiment Polarity`, `Sentiment-Price Divergence`, `Source Metadata Completeness`, `Repeated or Duplicate Content`, and excluded `Publisher Credibility`), evaluated-only indicator bar chart, and expandable raw evidence JSON.
@@ -115,5 +116,5 @@ From `MarketMosaic/frontend`:
 
 ### Pending Backend Integration (Explicit Empty States Only)
 
-- Historical OHLCV retrieval (`GET` stock time-series for price/volume charts and OHLCV metrics).
-- Analytical Excel report suites (`Financial Analytics`, `News Sentiment`, `Misinformation Risk` remain disabled until backend datasets exist).
+- Historical OHLCV retrieval (`GET /api/market-data` time-series endpoint for price/volume charts, OHLCV metrics, and `sentiment_price_divergence` risk scoring). `POST /api/market-data/import` is active for validated CSV ingestion (`symbol, recorded_at, open, high, low, close, volume`).
+- Analytical Excel report suites (`Financial Analytics`, `News Sentiment`, and `Misinformation Risk` `.xlsx` export generators remain disabled; only the live Tracked NSE Issuer Registry workbook is exported today).

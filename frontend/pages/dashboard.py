@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import TYPE_CHECKING
 
 import streamlit as st
 
+from api.client import NewsArticleRecord
 from components.cards import (
     render_companies_table,
     render_empty_state,
     render_info_card,
     render_kpi_row,
+    render_news_article_card,
 )
 from components.layout import (
     render_backend_status_banner,
@@ -21,6 +24,49 @@ from config import API_BASE_URL, APP_SUBTITLE, APP_TAGLINE, APP_WORDMARK
 
 if TYPE_CHECKING:
     from app import FrontendContext
+
+
+def _load_dashboard_telemetry(ctx: FrontendContext) -> dict[str, object]:
+    """Query existing read endpoints for truthful persisted record counts."""
+    telemetry: dict[str, object] = {
+        "news_ok": False,
+        "news_total": None,
+        "recent_news": [],
+        "news_counts": None,
+        "sentiment_ok": False,
+        "sentiment_total": None,
+        "risk_ok": False,
+        "risk_total": None,
+    }
+    if not ctx.backend_online:
+        return telemetry
+
+    news_res = ctx.client.list_news(limit=100, offset=0)
+    if news_res.ok and news_res.data is not None:
+        items = news_res.data.items
+        total = news_res.data.total
+        telemetry["news_ok"] = True
+        telemetry["news_total"] = total
+        telemetry["recent_news"] = items[:3]
+        if total <= len(items):
+            counts = Counter(
+                item.company_symbol for item in items if item.company_symbol
+            )
+            telemetry["news_counts"] = {
+                c.symbol: counts.get(c.symbol, 0) for c in ctx.companies
+            }
+
+    sentiment_res = ctx.client.list_sentiment_results(limit=1, offset=0)
+    if sentiment_res.ok and sentiment_res.data is not None:
+        telemetry["sentiment_ok"] = True
+        telemetry["sentiment_total"] = sentiment_res.data.total
+
+    risk_res = ctx.client.list_risk_assessments(limit=1, offset=0)
+    if risk_res.ok and risk_res.data is not None:
+        telemetry["risk_ok"] = True
+        telemetry["risk_total"] = risk_res.data.total
+
+    return telemetry
 
 
 def render_dashboard(ctx: FrontendContext) -> None:
@@ -46,12 +92,22 @@ def render_dashboard(ctx: FrontendContext) -> None:
         api_url=API_BASE_URL,
     )
 
+    telemetry = _load_dashboard_telemetry(ctx)
+    news_ok = bool(telemetry["news_ok"])
+    news_total = telemetry["news_total"]
+    recent_news: list[NewsArticleRecord] = list(telemetry["recent_news"])  # type: ignore[arg-type]
+    news_counts: dict[str, int] | None = telemetry["news_counts"]  # type: ignore[assignment]
+    sentiment_ok = bool(telemetry["sentiment_ok"])
+    sentiment_total = telemetry["sentiment_total"]
+    risk_ok = bool(telemetry["risk_ok"])
+    risk_total = telemetry["risk_total"]
+
     render_section_header(
         label="PLATFORM TELEMETRY",
         title="Market & Pipeline Status",
         description=(
-            "Live backend connectivity and module readiness. Figures reflect only "
-            "verified records returned by the FastAPI service."
+            "Live backend connectivity and persisted record counts. Figures reflect "
+            "only verified records returned by the FastAPI service."
         ),
     )
 
@@ -60,6 +116,37 @@ def render_dashboard(ctx: FrontendContext) -> None:
         if ctx.backend_online
         else "Reference fallback list (backend unreachable)"
     )
+
+    if not ctx.backend_online:
+        news_kpi_value = "Offline"
+        news_kpi_meta = "Connect backend to query GET /api/news"
+        news_kpi_pending = True
+    elif news_ok and isinstance(news_total, int):
+        news_kpi_value = f"{news_total} Articles"
+        news_kpi_meta = "GNews ingestion · persisted articles"
+        news_kpi_pending = news_total == 0
+    else:
+        news_kpi_value = "Unavailable"
+        news_kpi_meta = "Unable to retrieve count from GET /api/news"
+        news_kpi_pending = True
+
+    if not ctx.backend_online:
+        sr_kpi_value = "Offline"
+        sr_kpi_meta = "Connect backend to query sentiment & risk history"
+        sr_kpi_pending = True
+    elif sentiment_ok or risk_ok:
+        sent_label = str(sentiment_total) if sentiment_ok else "N/A"
+        risk_label = str(risk_total) if risk_ok else "N/A"
+        sr_kpi_value = f"{sent_label} / {risk_label}"
+        sr_kpi_meta = "FinBERT runs / risk assessments (append-only history)"
+        sr_kpi_pending = (
+            (not isinstance(sentiment_total, int) or sentiment_total == 0)
+            and (not isinstance(risk_total, int) or risk_total == 0)
+        )
+    else:
+        sr_kpi_value = "Unavailable"
+        sr_kpi_meta = "Unable to retrieve counts from sentiment & risk APIs"
+        sr_kpi_pending = True
 
     render_kpi_row(
         [
@@ -77,15 +164,15 @@ def render_dashboard(ctx: FrontendContext) -> None:
             },
             {
                 "label": "News Coverage",
-                "value": "Pending",
-                "meta": "GNews ingestion adapter awaiting backend integration",
-                "pending": True,
+                "value": news_kpi_value,
+                "meta": news_kpi_meta,
+                "pending": news_kpi_pending,
             },
             {
-                "label": "Sentiment & Risk",
-                "value": "Pending",
-                "meta": "FinBERT & explainable risk scoring await persisted articles",
-                "pending": True,
+                "label": "Sentiment / Risk Runs",
+                "value": sr_kpi_value,
+                "meta": sr_kpi_meta,
+                "pending": sr_kpi_pending,
             },
         ]
     )
@@ -125,7 +212,11 @@ def render_dashboard(ctx: FrontendContext) -> None:
             if search_text in c.name.lower() or search_text in c.symbol.lower()
         ]
 
-    render_companies_table(filtered, is_live_backend=ctx.backend_online)
+    render_companies_table(
+        filtered,
+        is_live_backend=ctx.backend_online,
+        news_counts=news_counts,
+    )
 
     render_section_header(
         label="DATA STREAMS",
@@ -136,7 +227,7 @@ def render_dashboard(ctx: FrontendContext) -> None:
     with left_col:
         render_empty_state(
             eyebrow="MARKET DATA OVERVIEW",
-            title="Recent Market Activity Pending",
+            title="Historical Stock Retrieval Pending",
             body=(
                 "Historical OHLCV records are not yet exposed over a backend GET "
                 "endpoint. Use Stock Explorer to inspect issuer dossiers or upload "
@@ -145,16 +236,47 @@ def render_dashboard(ctx: FrontendContext) -> None:
             badge_text="Retrieval Endpoint Pending",
         )
     with right_col:
-        render_empty_state(
-            eyebrow="NEWS INTELLIGENCE",
-            title="Financial News Aggregation Pending",
-            body=(
-                "News headlines, publisher metadata, and article URLs will appear here "
-                "once the GNews ingestion pipeline populates the news_articles table. "
-                "No placeholder articles are displayed."
-            ),
-            badge_text="News Adapter Pending",
-        )
+        if not ctx.backend_online:
+            render_empty_state(
+                eyebrow="NEWS INTELLIGENCE",
+                title="News Feed Offline",
+                body=(
+                    "Connect the FastAPI backend to display recent persisted articles "
+                    "from SQLite news_articles. No placeholder headlines are shown."
+                ),
+                badge_text="Backend Offline",
+            )
+        elif not news_ok:
+            render_empty_state(
+                eyebrow="NEWS INTELLIGENCE",
+                title="News Coverage Unavailable",
+                body=(
+                    "The backend returned an error while querying GET /api/news. "
+                    "Check News Explorer or backend logs for details."
+                ),
+                badge_text="API Error",
+            )
+        elif recent_news:
+            st.markdown(
+                f"""
+                <div class="mm-section-label" style="margin-bottom:0.4rem;">
+                    NEWS INTELLIGENCE · {news_total} PERSISTED ARTICLES
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            for article in recent_news:
+                render_news_article_card(article)
+        else:
+            render_empty_state(
+                eyebrow="NEWS INTELLIGENCE",
+                title="No Persisted Articles Yet",
+                body=(
+                    "The news_articles table currently contains 0 records. Open News "
+                    "Explorer to trigger a controlled GNews sync."
+                ),
+                badge_text="0 Articles",
+            )
 
     render_section_header(
         label="RESEARCH PRINCIPLES",
