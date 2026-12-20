@@ -13,7 +13,7 @@ from components.cards import (
     render_empty_state,
     render_info_card,
     render_kpi_row,
-    render_news_article_card,
+    render_news_article_grid,
 )
 from components.layout import (
     render_backend_status_banner,
@@ -47,7 +47,7 @@ def _load_dashboard_telemetry(ctx: FrontendContext) -> dict[str, object]:
         total = news_res.data.total
         telemetry["news_ok"] = True
         telemetry["news_total"] = total
-        telemetry["recent_news"] = items[:3]
+        telemetry["recent_news"] = items[:4]
         if total <= len(items):
             counts = Counter(
                 item.company_symbol for item in items if item.company_symbol
@@ -158,9 +158,13 @@ def render_dashboard(ctx: FrontendContext) -> None:
             },
             {
                 "label": "Stock Data Feed",
-                "value": "CSV Import Ready",
-                "meta": "POST /api/market-data/import active; historical GET pending",
-                "pending": True,
+                "value": "Historical Ready" if ctx.backend_online else "Offline",
+                "meta": (
+                    "GET /api/market-data & CSV import available"
+                    if ctx.backend_online
+                    else "Connect backend to query stock_data"
+                ),
+                "pending": not ctx.backend_online,
             },
             {
                 "label": "News Coverage",
@@ -219,64 +223,75 @@ def render_dashboard(ctx: FrontendContext) -> None:
     )
 
     render_section_header(
-        label="DATA STREAMS",
-        title="Recent Activity & Coverage Readiness",
+        label="COVERAGE READINESS",
+        title="Market Data & Pipeline Availability",
     )
 
-    left_col, right_col = st.columns(2, gap="medium")
-    with left_col:
+    if ctx.backend_online:
+        render_info_card(
+            title="Historical OHLCV & Analytics Available",
+            body=(
+                "Daily historical market bars (Yahoo Finance chart JSON, non-live) "
+                "and validated CSV uploads are available via GET /api/market-data "
+                "and Stock Explorer. TATAMOTORS maps to TMPV.NS post-demerger."
+            ),
+            badge_text="HISTORICAL DATA READY",
+            badge_variant="online",
+        )
+    else:
         render_empty_state(
             eyebrow="MARKET DATA OVERVIEW",
-            title="Historical Stock Retrieval Pending",
+            title="Market Data Offline",
             body=(
-                "Historical OHLCV records are not yet exposed over a backend GET "
-                "endpoint. Use Stock Explorer to inspect issuer dossiers or upload "
-                "validated OHLCV CSV files directly via POST /api/market-data/import."
+                "Connect the FastAPI backend to query persisted historical OHLCV "
+                "records and backend financial analytics in Stock Explorer."
             ),
-            badge_text="Retrieval Endpoint Pending",
+            badge_text="Backend Offline",
         )
-    with right_col:
-        if not ctx.backend_online:
-            render_empty_state(
-                eyebrow="NEWS INTELLIGENCE",
-                title="News Feed Offline",
-                body=(
-                    "Connect the FastAPI backend to display recent persisted articles "
-                    "from SQLite news_articles. No placeholder headlines are shown."
-                ),
-                badge_text="Backend Offline",
-            )
-        elif not news_ok:
-            render_empty_state(
-                eyebrow="NEWS INTELLIGENCE",
-                title="News Coverage Unavailable",
-                body=(
-                    "The backend returned an error while querying GET /api/news. "
-                    "Check News Explorer or backend logs for details."
-                ),
-                badge_text="API Error",
-            )
-        elif recent_news:
-            st.markdown(
-                f"""
-                <div class="mm-section-label" style="margin-bottom:0.4rem;">
-                    NEWS INTELLIGENCE · {news_total} PERSISTED ARTICLES
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            for article in recent_news:
-                render_news_article_card(article)
-        else:
-            render_empty_state(
-                eyebrow="NEWS INTELLIGENCE",
-                title="No Persisted Articles Yet",
-                body=(
-                    "The news_articles table currently contains 0 records. Open News "
-                    "Explorer to trigger a controlled GNews sync."
-                ),
-                badge_text="0 Articles",
-            )
+
+    news_desc = (
+        f"Latest persisted articles from SQLite news_articles ({news_total} total)."
+        if ctx.backend_online and news_ok and isinstance(news_total, int)
+        else "Recent persisted financial articles from SQLite news_articles."
+    )
+    render_section_header(
+        label="RECENT NEWS ACTIVITY",
+        title="Latest Financial Coverage",
+        description=news_desc,
+    )
+
+    if not ctx.backend_online:
+        render_empty_state(
+            eyebrow="NEWS INTELLIGENCE",
+            title="News Feed Offline",
+            body=(
+                "Connect the FastAPI backend to display recent persisted articles "
+                "from SQLite news_articles. No placeholder headlines are shown."
+            ),
+            badge_text="Backend Offline",
+        )
+    elif not news_ok:
+        render_empty_state(
+            eyebrow="NEWS INTELLIGENCE",
+            title="News Coverage Unavailable",
+            body=(
+                "The backend returned an error while querying GET /api/news. "
+                "Check News Explorer or backend logs for details."
+            ),
+            badge_text="API Error",
+        )
+    elif recent_news:
+        render_news_article_grid(recent_news)
+    else:
+        render_empty_state(
+            eyebrow="NEWS INTELLIGENCE",
+            title="No Persisted Articles Yet",
+            body=(
+                "The news_articles table currently contains 0 records. Open News "
+                "Explorer to trigger a controlled GNews sync."
+            ),
+            badge_text="0 Articles",
+        )
 
     render_section_header(
         label="RESEARCH PRINCIPLES",

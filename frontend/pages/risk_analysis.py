@@ -158,6 +158,7 @@ def _risk_level_badge_variant(risk_level: str) -> str:
 def _render_factor_breakdown(factors: list[RiskFactorRecord]) -> None:
     """Render each indicator's status, score, weight, contribution, and explanation."""
     for factor in factors:
+        status_cls = f"mm-risk-factor-{html.escape(factor.status)}"
         badge_cls = f"mm-badge-{_status_badge_variant(factor.status)}"
         score_text = format_risk_score(factor.score) if factor.score is not None else "Not available"
         contrib_text = (
@@ -174,12 +175,12 @@ def _render_factor_breakdown(factors: list[RiskFactorRecord]) -> None:
 
         st.markdown(
             f"""
-            <div class="mm-card">
-                <div class="mm-header-top-row" style="margin-bottom:0.35rem;">
+            <div class="mm-risk-factor-card {status_cls}">
+                <div class="mm-header-top-row" style="margin-bottom:0.25rem;">
                     <span class="mm-card-title" style="margin:0;">{html.escape(factor.label)}</span>
                     <span class="mm-badge {badge_cls}">{html.escape(factor.status.upper())}</span>
                 </div>
-                <div class="mm-dossier-grid" style="margin-top:0.35rem; margin-bottom:0.55rem;">
+                <div class="mm-risk-factor-grid">
                     <div>
                         <div class="mm-dossier-field-label">Indicator Score</div>
                         <div class="mm-dossier-field-val">{html.escape(score_text)}</div>
@@ -389,7 +390,7 @@ def _render_article_analysis_and_history(
     )
     selected_article = article_map[selected_label]
 
-    btn_col, info_col = st.columns([1.3, 2.7])
+    btn_col, info_col = st.columns([1.3, 2.7], vertical_alignment="center")
     with btn_col:
         trigger_clicked = st.button(
             "Assess Misinformation Risk",
@@ -474,6 +475,7 @@ def _render_article_analysis_and_history(
             f"Article #{selected_article.id}", history_items
         )
         st.plotly_chart(trend_fig, width="stretch", config={"displayModeBar": False})
+        st.markdown('<div class="mm-history-spacer"></div>', unsafe_allow_html=True)
 
         history_rows = [
             {
@@ -505,7 +507,7 @@ def _render_assessment_explorer(
         ),
     )
 
-    f_col1, f_col2, f_col3 = st.columns([1.4, 1.8, 1.2])
+    f_col1, f_col2, f_col3 = st.columns([1.4, 1.8, 1.2], vertical_alignment="bottom")
     with f_col1:
         selected_level = st.selectbox(
             "Risk Level Filter",

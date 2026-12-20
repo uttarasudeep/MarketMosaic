@@ -483,7 +483,8 @@ def test_dashboard_displays_live_telemetry_counts_and_recent_news() -> None:
         assert "Reliance expands renewable energy capacity" in rendered_md
         assert "GNews ingestion adapter awaiting backend integration" not in rendered_md
         assert "News Adapter Pending" not in rendered_md
-        assert "Historical Stock Retrieval Pending" in rendered_md
+        assert "Historical OHLCV &amp; Analytics Available" in rendered_md
+        assert "Historical Stock Retrieval Pending" not in rendered_md
 
 
 def test_dashboard_offline_state_hides_live_telemetry_claims() -> None:

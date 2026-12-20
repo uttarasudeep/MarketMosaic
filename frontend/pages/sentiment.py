@@ -243,7 +243,7 @@ def _render_article_analysis_workbench(
     )
     selected_article = article_by_label[selected_label]
 
-    action_col, info_col = st.columns([1.2, 2.8])
+    action_col, info_col = st.columns([1.2, 2.8], vertical_alignment="center")
     with action_col:
         run_clicked = st.button(
             "Analyse with FinBERT",

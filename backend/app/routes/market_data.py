@@ -4,10 +4,22 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 
 from app.config import settings
-from app.schemas.market_data import MarketDataImportResponse, RejectedRowResponse
+from app.schemas.market_data import (
+    CompanyAnalyticsResponse,
+    MarketDataImportResponse,
+    MarketDataListResponse,
+    PriceMetricsResponse,
+    PriceVolumeAnalysisResponse,
+    RejectedRowResponse,
+    StockObservationResponse,
+    VolatilityMetricsResponse,
+    VolumeMetricsResponse,
+)
+from app.services.financial_analytics import CompanyAnalyticsSummary
+from app.services.market_data_query import query_market_data
 from app.services.stock_csv_ingestion import VALID_DATA_TYPES, ingest_stock_csv
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
@@ -108,6 +120,154 @@ async def _save_upload_to_temp_csv(file: UploadFile) -> Path:
         if temp_path is not None:
             temp_path.unlink(missing_ok=True)
         raise
+
+
+def _to_analytics_response(summary: CompanyAnalyticsSummary) -> CompanyAnalyticsResponse:
+    """Convert a CompanyAnalyticsSummary dataclass to its Pydantic response schema."""
+    return CompanyAnalyticsResponse(
+        company_id=summary.company_id,
+        data_type=summary.data_type,
+        data_source=summary.data_source,
+        observation_count=summary.observation_count,
+        valid_price_count=summary.valid_price_count,
+        duplicate_dates_skipped=summary.duplicate_dates_skipped,
+        latest_recorded_at=summary.latest_recorded_at,
+        price_metrics=PriceMetricsResponse(
+            latest_close_price=summary.price_metrics.latest_close_price,
+            previous_close_price=summary.price_metrics.previous_close_price,
+            daily_price_change=summary.price_metrics.daily_price_change,
+            daily_return_pct=summary.price_metrics.daily_return_pct,
+            sma_5=summary.price_metrics.sma_5,
+            sma_10=summary.price_metrics.sma_10,
+            sma_20=summary.price_metrics.sma_20,
+        ),
+        volatility_metrics=VolatilityMetricsResponse(
+            daily_volatility=summary.volatility_metrics.daily_volatility,
+            annualized_volatility=summary.volatility_metrics.annualized_volatility,
+            return_count=summary.volatility_metrics.return_count,
+            trading_days_assumption=summary.volatility_metrics.trading_days_assumption,
+        ),
+        volume_metrics=VolumeMetricsResponse(
+            latest_volume=summary.volume_metrics.latest_volume,
+            average_volume=summary.volume_metrics.average_volume,
+            previous_20_avg_volume=summary.volume_metrics.previous_20_avg_volume,
+            relative_volume=summary.volume_metrics.relative_volume,
+            volume_change=summary.volume_metrics.volume_change,
+            volume_change_pct=summary.volume_metrics.volume_change_pct,
+            valid_volume_count=summary.volume_metrics.valid_volume_count,
+        ),
+        price_volume_analysis=PriceVolumeAnalysisResponse(
+            classification=summary.price_volume_analysis.classification,
+            elevated_volume_threshold=summary.price_volume_analysis.elevated_volume_threshold,
+            pearson_correlation=summary.price_volume_analysis.pearson_correlation,
+            paired_observation_count=summary.price_volume_analysis.paired_observation_count,
+            note=summary.price_volume_analysis.note,
+        ),
+    )
+
+
+@router.get(
+    "",
+    response_model=MarketDataListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Retrieve persisted OHLCV market data",
+    description=(
+        "Query persisted OHLCV observations from SQLite stock_data in chronological "
+        "order, filtered by company symbol, YYYY-MM-DD date range, data_type, and "
+        "data_source. When a single company and single source resolve, includes "
+        "analytics computed by the existing financial_analytics service over that "
+        "company's full persisted series for the resolved data_type and data_source."
+    ),
+)
+def get_market_data(
+    symbol: str | None = Query(
+        default=None,
+        description="Optional NSE/BSE company ticker symbol (e.g. TCS, HDFCBANK).",
+    ),
+    start_date: str | None = Query(
+        default=None,
+        description="Optional inclusive start date in YYYY-MM-DD format.",
+    ),
+    end_date: str | None = Query(
+        default=None,
+        description="Optional inclusive end date in YYYY-MM-DD format.",
+    ),
+    data_type: str | None = Query(
+        default=None,
+        description="Optional timeliness tier: historical, delayed, or live.",
+    ),
+    data_source: str | None = Query(
+        default=None,
+        description="Optional data source provenance filter (e.g. yahoo_finance_chart).",
+    ),
+    include_analytics: bool = Query(
+        default=True,
+        description="Include financial analytics summary when a single company and source resolve.",
+    ),
+    db_path: Path = Depends(get_database_path),
+) -> MarketDataListResponse:
+    """Return persisted OHLCV records and optional financial analytics."""
+    try:
+        result = query_market_data(
+            db_path=db_path,
+            symbol=symbol,
+            start_date=start_date,
+            end_date=end_date,
+            data_type=data_type,
+            data_source=data_source,
+            include_analytics=include_analytics,
+        )
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="A database error occurred while querying market data.",
+        ) from exc
+
+    return MarketDataListResponse(
+        symbol=result.symbol,
+        company_id=result.company_id,
+        company_name=result.company_name,
+        data_type=result.data_type,
+        data_source=result.data_source,
+        available_sources=list(result.available_sources),
+        start_date=result.start_date,
+        end_date=result.end_date,
+        total=result.total,
+        items=[
+            StockObservationResponse(
+                id=item.id,
+                company_id=item.company_id,
+                symbol=item.symbol,
+                company_name=item.company_name,
+                price=item.price,
+                open_price=item.open_price,
+                high_price=item.high_price,
+                low_price=item.low_price,
+                close_price=item.close_price,
+                volume=item.volume,
+                recorded_at=item.recorded_at,
+                collected_at=item.collected_at,
+                data_source=item.data_source,
+                data_type=item.data_type,
+            )
+            for item in result.items
+        ],
+        analytics=(
+            _to_analytics_response(result.analytics)
+            if result.analytics is not None
+            else None
+        ),
+    )
 
 
 @router.post(
