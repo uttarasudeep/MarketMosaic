@@ -298,7 +298,7 @@ def render_news_explorer(ctx: FrontendContext) -> None:
 
     total_pages = max(1, (news_payload.total + PAGE_SIZE - 1) // PAGE_SIZE)
     if news_payload.total > PAGE_SIZE:
-        p_col1, p_col2, p_col3 = st.columns([1, 2, 1])
+        p_col1, p_col2, p_col3 = st.columns([1, 2, 1], vertical_alignment="center")
         with p_col1:
             if st.button(
                 "← Previous Page",

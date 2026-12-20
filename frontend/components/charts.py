@@ -27,12 +27,12 @@ def apply_editorial_plotly_layout(
             "xanchor": "left",
             "font": {
                 "family": "Cormorant Garamond, Georgia, serif",
-                "size": 20,
+                "size": 19,
                 "color": COLORS["espresso"],
             },
         },
         height=height,
-        margin={"l": 52, "r": 24, "t": 52, "b": 44},
+        margin={"l": 56, "r": 24, "t": 54, "b": 48},
         paper_bgcolor=COLORS["soft_ivory"],
         plot_bgcolor=COLORS["soft_ivory"],
         font={
@@ -51,7 +51,7 @@ def apply_editorial_plotly_layout(
             },
         },
         xaxis={
-            "title": xaxis_title,
+            "title": {"text": xaxis_title, "standoff": 10},
             "showgrid": True,
             "gridcolor": COLORS["stone"],
             "gridwidth": 1,
@@ -60,7 +60,7 @@ def apply_editorial_plotly_layout(
             "zeroline": False,
         },
         yaxis={
-            "title": yaxis_title,
+            "title": {"text": yaxis_title, "standoff": 10},
             "showgrid": True,
             "gridcolor": COLORS["stone"],
             "gridwidth": 1,
@@ -153,6 +153,91 @@ def build_prepared_volume_chart(
         fig,
         "Volume series awaiting backend stock retrieval route.",
     )
+
+
+def build_price_chart(
+    symbol: str,
+    dates: list[str],
+    closes: list[float | None],
+    start_date: str,
+    end_date: str,
+    *,
+    sma_5: float | None = None,
+    sma_10: float | None = None,
+    sma_20: float | None = None,
+) -> go.Figure:
+    """Build a closing-price line chart with optional backend scalar SMA reference lines."""
+    fig = go.Figure()
+    if not dates:
+        return build_prepared_price_chart(symbol=symbol, start_date=start_date, end_date=end_date)
+
+    fig.add_trace(
+        go.Scatter(
+            x=dates,
+            y=closes,
+            mode="lines",
+            name=f"{symbol} Close",
+            line={"color": COLORS["deep_burgundy"], "width": 2.2},
+            connectgaps=False,
+        )
+    )
+
+    sma_specs = (
+        ("SMA 5 (latest)", sma_5, COLORS["antique_gold"], "dot"),
+        ("SMA 10 (latest)", sma_10, COLORS["dusty_wine"], "dash"),
+        ("SMA 20 (latest)", sma_20, COLORS["muted_green"], "dashdot"),
+    )
+    for label, value, color, dash in sma_specs:
+        if value is not None:
+            fig.add_hline(
+                y=value,
+                line_dash=dash,
+                line_color=color,
+                line_width=1.3,
+                annotation_text=f"{label}: ₹{value:,.2f}",
+                annotation_position="top left",
+                annotation_font={"family": "IBM Plex Mono, monospace", "size": 10, "color": color},
+            )
+
+    apply_editorial_plotly_layout(
+        fig,
+        title=f"{symbol} — Historical Closing Price ({start_date} to {end_date})",
+        xaxis_title="Trading Date",
+        yaxis_title="Close Price (INR ₹)",
+        height=370,
+    )
+    return fig
+
+
+def build_volume_chart(
+    symbol: str,
+    dates: list[str],
+    volumes: list[int | None],
+    start_date: str,
+    end_date: str,
+) -> go.Figure:
+    """Build a traded-volume bar chart from persisted OHLCV records."""
+    fig = go.Figure()
+    if not dates:
+        return build_prepared_volume_chart(symbol=symbol, start_date=start_date, end_date=end_date)
+
+    fig.add_trace(
+        go.Bar(
+            x=dates,
+            y=volumes,
+            name=f"{symbol} Volume",
+            marker_color=COLORS["dusty_wine"],
+        )
+    )
+    apply_editorial_plotly_layout(
+        fig,
+        title=f"{symbol} — Traded Volume ({start_date} to {end_date})",
+        xaxis_title="Trading Date",
+        yaxis_title="Shares Traded",
+        height=260,
+    )
+    fig.update_yaxes(rangemode="tozero")
+    return fig
 
 
 def build_prepared_sentiment_distribution_chart(company_label: str) -> go.Figure:

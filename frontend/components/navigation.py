@@ -14,6 +14,8 @@ def render_sidebar(
     backend_online: bool,
     health_info: dict[str, str] | None,
     company_count: int,
+    stock_feed_status: tuple[str, str] | None = None,
+    nlp_status: tuple[str, str] | None = None,
 ) -> str:
     """Render the persistent burgundy sidebar and return the selected page key."""
     selected_key = active_key
@@ -55,6 +57,25 @@ def render_sidebar(
         )
         universe_label = f"{company_count} NSE" if company_count > 0 else "Unavailable"
 
+        # Honestly distinguish runtime availability without hardcoding "Connected"
+        # for downstream data providers or exposing environment variables.
+        default_stock_label, default_stock_variant = (
+            ("Available", "online") if backend_online else ("Unavailable", "offline")
+        )
+        default_nlp_label, default_nlp_variant = (
+            ("Available", "online") if backend_online else ("Unavailable", "offline")
+        )
+        stock_label, stock_variant = stock_feed_status or (
+            default_stock_label,
+            default_stock_variant,
+        )
+        nlp_label, nlp_variant = nlp_status or (
+            default_nlp_label,
+            default_nlp_variant,
+        )
+        stock_dot = f"mm-dot-{html.escape(stock_variant)}"
+        nlp_dot = f"mm-dot-{html.escape(nlp_variant)}"
+
         st.markdown(
             f"""
             <div class="mm-sidebar-status-box">
@@ -63,12 +84,10 @@ def render_sidebar(
                 </div>
                 <div class="mm-sidebar-status-row">
                     <span class="mm-sidebar-status-key">FastAPI Backend</span>
-                    <span class="mm-sidebar-status-val">
-                        <span class="mm-dot {backend_dot}"></span>{html.escape(backend_text)}
-                    </span>
+                    <span class="mm-sidebar-status-val"><span class="mm-dot {backend_dot}"></span>{html.escape(backend_text)}</span>
                 </div>
                 <div class="mm-sidebar-status-row">
-                    <span class="mm-sidebar-status-key">API Mode</span>
+                    <span class="mm-sidebar-status-key">API Version</span>
                     <span class="mm-sidebar-status-val">{html.escape(version_text)}</span>
                 </div>
                 <div class="mm-sidebar-status-row">
@@ -77,15 +96,11 @@ def render_sidebar(
                 </div>
                 <div class="mm-sidebar-status-row">
                     <span class="mm-sidebar-status-key">Stock Feed</span>
-                    <span class="mm-sidebar-status-val">
-                        <span class="mm-dot mm-dot-pending"></span>CSV / Pending
-                    </span>
+                    <span class="mm-sidebar-status-val"><span class="mm-dot {stock_dot}"></span>{html.escape(stock_label)}</span>
                 </div>
                 <div class="mm-sidebar-status-row">
                     <span class="mm-sidebar-status-key">News &amp; NLP</span>
-                    <span class="mm-sidebar-status-val">
-                        <span class="mm-dot mm-dot-pending"></span>Pending
-                    </span>
+                    <span class="mm-sidebar-status-val"><span class="mm-dot {nlp_dot}"></span>{html.escape(nlp_label)}</span>
                 </div>
             </div>
             """,

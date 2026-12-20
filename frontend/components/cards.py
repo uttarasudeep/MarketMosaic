@@ -202,8 +202,8 @@ def _format_display_timestamp(raw_ts: str | None) -> str:
     return cleaned.replace("T", " ").replace("Z", " UTC")
 
 
-def render_news_article_card(article: NewsArticleRecord) -> None:
-    """Render an editorial financial news article card from persisted SQLite data."""
+def build_news_article_card_html(article: NewsArticleRecord) -> str:
+    """Build the HTML markup for an editorial financial news article card."""
     symbol = article.company_symbol or "NSE"
     company_name = article.company_name or "Tracked Issuer"
     publisher = article.publisher or "Publisher Unavailable"
@@ -224,26 +224,36 @@ def render_news_article_card(article: NewsArticleRecord) -> None:
             f'target="_blank" rel="noopener noreferrer">Read Original Source ↗</a>'
         )
 
-    st.markdown(
-        f"""
-        <article class="mm-news-card">
-            <div class="mm-news-meta-row">
-                <div class="mm-news-company-group">
-                    <span class="mm-ticker-pill">{html.escape(symbol)}</span>
-                    <span class="mm-news-company-name">{html.escape(company_name)}</span>
-                </div>
-                <span class="mm-news-publisher">{html.escape(publisher)}</span>
-            </div>
-            <h3 class="mm-news-headline">{html.escape(article.headline)}</h3>
-            <p class="mm-news-snippet">{html.escape(snippet)}</p>
-            <div class="mm-news-footer">
-                <span class="mm-news-timestamps">
-                    Published: {html.escape(published_label)} &nbsp;|&nbsp; Collected: {html.escape(collected_label)}
-                </span>
-                {link_html}
-            </div>
-        </article>
-        """,
-        unsafe_allow_html=True,
+    return (
+        '<article class="mm-news-card">'
+        '<div class="mm-news-meta-row">'
+        '<div class="mm-news-company-group">'
+        f'<span class="mm-ticker-pill">{html.escape(symbol)}</span>'
+        f'<span class="mm-news-company-name">{html.escape(company_name)}</span>'
+        "</div>"
+        f'<span class="mm-news-publisher">{html.escape(publisher)}</span>'
+        "</div>"
+        f'<h3 class="mm-news-headline">{html.escape(article.headline)}</h3>'
+        f'<p class="mm-news-snippet">{html.escape(snippet)}</p>'
+        '<div class="mm-news-footer">'
+        '<span class="mm-news-timestamps">'
+        f"Published: {html.escape(published_label)} &nbsp;|&nbsp; Collected: {html.escape(collected_label)}"
+        "</span>"
+        f"{link_html}"
+        "</div>"
+        "</article>"
     )
+
+
+def render_news_article_card(article: NewsArticleRecord) -> None:
+    """Render a single full-width editorial financial news article card."""
+    st.markdown(build_news_article_card_html(article), unsafe_allow_html=True)
+
+
+def render_news_article_grid(articles: list[NewsArticleRecord]) -> None:
+    """Render editorial news cards in a responsive two-column grid."""
+    if not articles:
+        return
+    cards_html = "".join(build_news_article_card_html(article) for article in articles)
+    st.markdown(f'<div class="mm-news-grid">{cards_html}</div>', unsafe_allow_html=True)
 

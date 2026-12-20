@@ -680,6 +680,132 @@ class RiskListResponse:
 
 
 @dataclass(frozen=True)
+class StockObservationRecord:
+    """Typed frontend representation of a backend StockObservationResponse object."""
+
+    id: int
+    company_id: int
+    symbol: str
+    company_name: str
+    price: float
+    recorded_at: str
+    data_source: str
+    data_type: str
+    open_price: float | None = None
+    high_price: float | None = None
+    low_price: float | None = None
+    close_price: float | None = None
+    volume: int | None = None
+    collected_at: str | None = None
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> StockObservationRecord:
+        return cls(
+            id=int(payload["id"]),
+            company_id=int(payload["company_id"]),
+            symbol=str(payload["symbol"]),
+            company_name=str(payload["company_name"]),
+            price=float(payload["price"]),
+            open_price=float(payload["open_price"]) if payload.get("open_price") is not None else None,
+            high_price=float(payload["high_price"]) if payload.get("high_price") is not None else None,
+            low_price=float(payload["low_price"]) if payload.get("low_price") is not None else None,
+            close_price=float(payload["close_price"]) if payload.get("close_price") is not None else None,
+            volume=int(payload["volume"]) if payload.get("volume") is not None else None,
+            recorded_at=str(payload["recorded_at"]),
+            collected_at=str(payload["collected_at"]) if payload.get("collected_at") is not None else None,
+            data_source=str(payload["data_source"]),
+            data_type=str(payload["data_type"]),
+        )
+
+
+@dataclass(frozen=True)
+class CompanyAnalyticsRecord:
+    """Typed frontend representation of CompanyAnalyticsResponse from GET /api/market-data."""
+
+    company_id: int
+    data_type: str
+    data_source: str | None
+    observation_count: int
+    valid_price_count: int
+    duplicate_dates_skipped: int
+    latest_recorded_at: str | None
+    price_metrics: dict[str, Any]
+    volatility_metrics: dict[str, Any]
+    volume_metrics: dict[str, Any]
+    price_volume_analysis: dict[str, Any]
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> CompanyAnalyticsRecord:
+        return cls(
+            company_id=int(payload["company_id"]),
+            data_type=str(payload["data_type"]),
+            data_source=str(payload["data_source"]) if payload.get("data_source") is not None else None,
+            observation_count=int(payload["observation_count"]),
+            valid_price_count=int(payload["valid_price_count"]),
+            duplicate_dates_skipped=int(payload["duplicate_dates_skipped"]),
+            latest_recorded_at=(
+                str(payload["latest_recorded_at"]) if payload.get("latest_recorded_at") is not None else None
+            ),
+            price_metrics=dict(payload.get("price_metrics") or {}),
+            volatility_metrics=dict(payload.get("volatility_metrics") or {}),
+            volume_metrics=dict(payload.get("volume_metrics") or {}),
+            price_volume_analysis=dict(payload.get("price_volume_analysis") or {}),
+        )
+
+
+@dataclass(frozen=True)
+class MarketDataResponse:
+    """Typed frontend representation of GET /api/market-data."""
+
+    symbol: str | None
+    company_id: int | None
+    company_name: str | None
+    data_type: str | None
+    data_source: str | None
+    available_sources: list[str]
+    start_date: str | None
+    end_date: str | None
+    total: int
+    items: list[StockObservationRecord]
+    analytics: CompanyAnalyticsRecord | None = None
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> MarketDataResponse:
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, list):
+            raise ValueError("Expected 'items' list in market data response.")
+        items: list[StockObservationRecord] = []
+        for idx, item in enumerate(raw_items):
+            if not isinstance(item, dict):
+                raise ValueError(
+                    "Expected object elements in market data 'items' "
+                    f"(invalid entry at index {idx}: {type(item).__name__})."
+                )
+            items.append(StockObservationRecord.from_dict(item))
+        raw_sources = payload.get("available_sources")
+        sources = [str(s) for s in raw_sources] if isinstance(raw_sources, list) else []
+        raw_analytics = payload.get("analytics")
+        analytics = (
+            CompanyAnalyticsRecord.from_dict(raw_analytics)
+            if isinstance(raw_analytics, dict)
+            else None
+        )
+        return cls(
+            symbol=str(payload["symbol"]) if payload.get("symbol") is not None else None,
+            company_id=int(payload["company_id"]) if payload.get("company_id") is not None else None,
+            company_name=str(payload["company_name"]) if payload.get("company_name") is not None else None,
+            data_type=str(payload["data_type"]) if payload.get("data_type") is not None else None,
+            data_source=str(payload["data_source"]) if payload.get("data_source") is not None else None,
+            available_sources=sources,
+            start_date=str(payload["start_date"]) if payload.get("start_date") is not None else None,
+            end_date=str(payload["end_date"]) if payload.get("end_date") is not None else None,
+            total=int(payload["total"]),
+            items=items,
+            analytics=analytics,
+        )
+
+
+@dataclass(frozen=True)
 class ApiResult(Generic[T]):
     """Predictable response wrapper so callers handle offline/error states cleanly."""
 
@@ -1234,6 +1360,52 @@ class MarketMosaicApiClient:
                 ok=False,
                 status_code=result.status_code,
                 error=f"Malformed risk list payload: {exc}",
+            )
+        return ApiResult(ok=True, data=parsed, status_code=result.status_code)
+
+    def list_market_data(
+        self,
+        symbol: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        data_type: str | None = None,
+        data_source: str | None = None,
+        include_analytics: bool = True,
+    ) -> ApiResult[MarketDataResponse]:
+        """Call GET /api/market-data with optional company, date range, type, and source filters."""
+        params: dict[str, str | bool] = {"include_analytics": include_analytics}
+        if symbol and symbol.strip():
+            params["symbol"] = symbol.strip().upper()
+        if start_date and start_date.strip():
+            params["start_date"] = start_date.strip()
+        if end_date and end_date.strip():
+            params["end_date"] = end_date.strip()
+        if data_type and data_type.strip():
+            params["data_type"] = data_type.strip().lower()
+        if data_source and data_source.strip():
+            params["data_source"] = data_source.strip()
+
+        result = self._request_json("GET", "/api/market-data", params=params)
+        if not result.ok:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=result.error,
+                is_connection_error=result.is_connection_error,
+            )
+        if not isinstance(result.data, dict):
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error="Expected a JSON object from /api/market-data.",
+            )
+        try:
+            parsed = MarketDataResponse.from_dict(result.data)
+        except (KeyError, TypeError, ValueError) as exc:
+            return ApiResult(
+                ok=False,
+                status_code=result.status_code,
+                error=f"Malformed market data payload: {exc}",
             )
         return ApiResult(ok=True, data=parsed, status_code=result.status_code)
 
